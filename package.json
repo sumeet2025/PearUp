@@ -1,0 +1,26 @@
+{
+  "name": "peartalk",
+  "productName": "PearTalk",
+  "version": "1.0.0",
+  "description": "Serverless P2P chat, audio/video calls and games — Pear Runtime + Electron + Hyperswarm",
+  "license": "Apache-2.0",
+  "author": "PearTalk Contributors",
+  "main": "electron/main.js",
+  "updates": false,
+  "upgrade": "pear://qxenz5wmspmryjc13m9yzsqj1conqotn8fb4ocbufwtz9mtbqq5o",
+  "scripts": {
+    "start": "electron . --no-updates",
+    "start:2": "electron . --no-updates --storage ./.instances/2",
+    "start:3": "electron . --no-updates --storage ./.instances/3",
+    "start:4": "electron . --no-updates --storage ./.instances/4"
+  },
+  "dependencies": {
+    "b4a": "^1.6.6",
+    "hypercore-crypto": "^3.4.0",
+    "hyperswarm": "^4.17.0",
+    "pear-runtime": "^1.3.1"
+  },
+  "devDependencies": {
+    "electron": "^37.2.0"
+  }
+}

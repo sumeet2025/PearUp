@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; media-src 'self' blob:; connect-src 'self' https://cdn.tailwindcss.com" />
+  <title>PearTalk — serverless chat, calls & games</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body class="text-slate-100">
+  <!-- ============================ JOIN SCREEN ============================ -->
+  <div id="join-screen" class="min-h-screen flex items-center justify-center p-6">
+    <div class="join-card w-full max-w-md rounded-2xl p-8 shadow-2xl">
+      <div class="flex items-center gap-3 mb-2">
+        <div class="logo-bubble">🍐</div>
+        <h1 class="text-3xl font-bold tracking-tight">PearTalk</h1>
+      </div>
+      <p class="text-slate-400 mb-8">Serverless chat, calls &amp; games. No accounts, no servers — just a room code.</p>
+
+      <label class="block text-sm font-medium text-slate-300 mb-1" for="nick-input">Nickname</label>
+      <input id="nick-input" maxlength="32" placeholder="e.g. Ada"
+        class="w-full mb-4 px-4 py-2.5 rounded-lg bg-slate-800 border border-slate-700 focus:border-emerald-400 focus:outline-none" />
+
+      <label class="block text-sm font-medium text-slate-300 mb-1" for="room-input">Room code</label>
+      <div class="flex gap-2 mb-6">
+        <input id="room-input" maxlength="64" placeholder="e.g. pear-7f3k or any phrase"
+          class="flex-1 px-4 py-2.5 rounded-lg bg-slate-800 border border-slate-700 focus:border-emerald-400 focus:outline-none" />
+        <button id="btn-random-room" title="Generate a random code"
+          class="px-3 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400">🎲</button>
+      </div>
+
+      <button id="btn-join"
+        class="w-full py-3 rounded-lg font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-900 transition">
+        Create / Join Room
+      </button>
+      <p id="join-status" class="text-sm text-slate-400 mt-4 h-5"></p>
+      <p class="text-xs text-slate-500 mt-2">Anyone with the same code joins the same encrypted P2P room — 1v1 or a whole group.</p>
+    </div>
+  </div>
+
+  <!-- ============================ MAIN SCREEN ============================ -->
+  <div id="main-screen" class="hidden h-screen flex-col">
+    <!-- header -->
+    <header class="flex items-center gap-3 px-4 py-3 border-b border-slate-800 shrink-0">
+      <div class="logo-bubble logo-bubble-sm">🍐</div>
+      <span class="font-bold text-lg">PearTalk</span>
+      <button id="room-chip" title="Click to copy the room code"
+        class="ml-2 px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-sm font-mono hover:border-emerald-400 transition"></button>
+      <span id="conn-status" class="text-sm text-slate-400 flex items-center gap-2">
+        <span id="conn-dot" class="status-dot"></span><span id="conn-text">connecting…</span>
+      </span>
+      <div class="flex-1"></div>
+      <span id="me-nick" class="text-sm text-slate-400"></span>
+      <button id="btn-leave" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-rose-400 hover:text-rose-300 text-sm transition">Leave room</button>
+    </header>
+
+    <div class="flex flex-1 min-h-0">
+      <!-- sidebar -->
+      <aside class="w-64 shrink-0 border-r border-slate-800 flex flex-col">
+        <div class="px-4 pt-4 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Participants</div>
+        <ul id="participants" class="px-2 space-y-1 overflow-y-auto"></ul>
+
+        <div class="px-4 pt-5 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Call</div>
+        <div class="px-3 space-y-2">
+          <button id="btn-video" class="side-btn">📹&nbsp; Video call</button>
+          <button id="btn-audio" class="side-btn">🎙️&nbsp; Audio call</button>
+          <button id="btn-hangup" class="side-btn side-btn-danger hidden">📞&nbsp; Hang up</button>
+        </div>
+
+        <div class="px-4 pt-5 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Game</div>
+        <div class="px-3 space-y-2 pb-4">
+          <button id="btn-game" class="side-btn">⚡&nbsp; Start Blitz Quiz</button>
+        </div>
+
+        <div class="mt-auto px-4 py-3 text-xs text-slate-600">P2P over Hyperswarm · E2E encrypted</div>
+      </aside>
+
+      <!-- center -->
+      <main class="flex-1 flex flex-col min-w-0">
+        <!-- video strip (visible while a call is running) -->
+        <section id="call-area" class="hidden border-b border-slate-800 p-3 shrink-0">
+          <div id="tiles" class="flex gap-3 overflow-x-auto pb-1"></div>
+          <div class="flex items-center gap-2 mt-3">
+            <button id="btn-mute" class="ctl-btn">🎙️ Mute</button>
+            <button id="btn-cam" class="ctl-btn">📹 Stop video</button>
+            <span id="call-hint" class="text-xs text-slate-500 ml-2"></span>
+          </div>
+        </section>
+
+        <!-- tabs -->
+        <nav class="flex items-center gap-1 px-3 pt-2 shrink-0">
+          <button id="tab-chat" class="tab-btn tab-active">💬 Chat</button>
+          <button id="tab-game" class="tab-btn">⚡ Game <span id="game-dot" class="hidden inline-block w-2 h-2 rounded-full bg-emerald-400 ml-1"></span></button>
+        </nav>
+
+        <!-- chat panel -->
+        <section id="chat-panel" class="flex-1 flex flex-col min-h-0 p-3">
+          <div id="chat-log" class="flex-1 overflow-y-auto space-y-2 pr-1"></div>
+          <form id="chat-form" class="flex gap-2 pt-3">
+            <input id="chat-input" maxlength="2000" autocomplete="off" placeholder="Message the room…"
+              class="flex-1 px-4 py-2.5 rounded-lg bg-slate-800 border border-slate-700 focus:border-emerald-400 focus:outline-none" />
+            <button type="submit" class="px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-semibold transition">Send</button>
+          </form>
+        </section>
+
+        <!-- game panel -->
+        <section id="game-panel" class="hidden flex-1 min-h-0 overflow-y-auto p-4"></section>
+      </main>
+    </div>
+  </div>
+
+  <div id="toasts" class="fixed bottom-4 right-4 z-50 space-y-2 w-80"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

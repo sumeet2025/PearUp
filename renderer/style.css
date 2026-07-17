@@ -1,0 +1,191 @@
+/* PearTalk — custom styles on top of Tailwind (also keeps the app usable
+   if the Tailwind CDN is unreachable). */
+
+:root {
+  --bg: #0b0e14;
+  --panel: #11151f;
+  --panel-2: #161b28;
+  --line: #1e2635;
+  --accent: #34d399;
+  --danger: #fb7185;
+}
+
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+#main-screen { display: flex; }
+#main-screen.hidden, #join-screen.hidden, .hidden { display: none !important; }
+
+.join-card {
+  background: linear-gradient(160deg, var(--panel) 0%, var(--panel-2) 100%);
+  border: 1px solid var(--line);
+}
+
+.logo-bubble {
+  width: 44px; height: 44px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 24px;
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  border-radius: 14px;
+}
+.logo-bubble-sm { width: 32px; height: 32px; font-size: 17px; border-radius: 10px; }
+
+.status-dot {
+  width: 9px; height: 9px; border-radius: 9999px;
+  background: #64748b; display: inline-block;
+}
+.status-dot.on { background: var(--accent); box-shadow: 0 0 8px rgba(52, 211, 153, 0.8); }
+.status-dot.busy { background: #fbbf24; animation: pulse 1s infinite; }
+
+@keyframes pulse { 50% { opacity: 0.35; } }
+
+/* sidebar buttons */
+.side-btn {
+  display: block; width: 100%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-size: 14px; text-align: left;
+  transition: border-color 0.15s, color 0.15s;
+}
+.side-btn:hover { border-color: var(--accent); }
+.side-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.side-btn-danger:hover { border-color: var(--danger); color: var(--danger); }
+
+.tab-btn {
+  padding: 7px 14px;
+  border-radius: 10px 10px 0 0;
+  font-size: 14px;
+  color: #94a3b8;
+  border: 1px solid transparent;
+  border-bottom: none;
+}
+.tab-btn:hover { color: #e2e8f0; }
+.tab-active {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: #f1f5f9;
+}
+
+/* participants */
+.peer-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.peer-row:hover { background: var(--panel-2); }
+.peer-avatar {
+  width: 28px; height: 28px; border-radius: 9999px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 700;
+  background: #1f2937; color: var(--accent);
+  flex-shrink: 0;
+}
+.badge {
+  font-size: 10px; padding: 1px 6px;
+  border-radius: 9999px;
+  border: 1px solid var(--line);
+  color: #94a3b8;
+}
+.badge-host { color: #fbbf24; border-color: rgba(251, 191, 36, 0.4); }
+.badge-call { color: var(--accent); border-color: rgba(52, 211, 153, 0.4); }
+
+/* chat */
+.chat-msg { max-width: 78%; padding: 8px 12px; border-radius: 14px; font-size: 14px; line-height: 1.45; word-break: break-word; }
+.chat-msg .meta { font-size: 11px; opacity: 0.65; margin-bottom: 2px; }
+.chat-other { background: var(--panel-2); border: 1px solid var(--line); border-top-left-radius: 4px; }
+.chat-self { background: rgba(52, 211, 153, 0.16); border: 1px solid rgba(52, 211, 153, 0.3); border-top-right-radius: 4px; margin-left: auto; }
+.chat-sys { font-size: 12px; color: #64748b; text-align: center; max-width: 100%; background: none; border: none; margin: 0 auto; }
+
+/* video tiles */
+.tile {
+  position: relative;
+  width: 220px; height: 150px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #05070b;
+  border: 1px solid var(--line);
+}
+.tile video { width: 100%; height: 100%; object-fit: cover; }
+.tile .tile-label {
+  position: absolute; left: 8px; bottom: 6px;
+  font-size: 11px; padding: 2px 8px;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 9999px;
+}
+.tile .tile-avatar {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 34px; font-weight: 700; color: var(--accent);
+  background: radial-gradient(circle at 50% 35%, #16202e 0%, #05070b 75%);
+}
+.tile-speaking { border-color: var(--accent); box-shadow: 0 0 10px rgba(52, 211, 153, 0.35); }
+
+.ctl-btn {
+  padding: 6px 14px;
+  border-radius: 9999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  transition: border-color 0.15s;
+}
+.ctl-btn:hover { border-color: var(--accent); }
+.ctl-btn.off { border-color: var(--danger); color: var(--danger); }
+
+/* game */
+.game-wrap { max-width: 720px; margin: 0 auto; }
+.game-card {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 20px;
+}
+.timer-track { height: 8px; border-radius: 9999px; background: #0b0e14; overflow: hidden; }
+.timer-fill { height: 100%; background: var(--accent); border-radius: 9999px; transition: width 0.2s linear; }
+.timer-fill.low { background: var(--danger); }
+
+.opt-btn {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-size: 15px; text-align: left;
+  transition: transform 0.08s, border-color 0.15s, background 0.15s;
+}
+.opt-btn:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
+.opt-btn:disabled { cursor: default; opacity: 0.8; }
+.opt-picked { border-color: #60a5fa !important; background: rgba(96, 165, 250, 0.12) !important; }
+.opt-correct { border-color: var(--accent) !important; background: rgba(52, 211, 153, 0.16) !important; }
+.opt-wrong { border-color: var(--danger) !important; background: rgba(251, 113, 133, 0.12) !important; }
+
+.score-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: 10px; font-size: 14px;
+}
+.score-row.me { background: rgba(52, 211, 153, 0.08); }
+
+/* toasts */
+.toast {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  animation: toast-in 0.18s ease-out;
+}
+.toast-error { border-color: rgba(251, 113, 133, 0.5); color: #fecdd3; }
+@keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
+
+/* scrollbars */
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb { background: #1f2937; border-radius: 9999px; }
+::-webkit-scrollbar-track { background: transparent; }

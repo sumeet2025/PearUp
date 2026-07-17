@@ -1,0 +1,6 @@
+node_modules/
+.instances/
+out/
+dist/
+*.log
+.DS_Store
