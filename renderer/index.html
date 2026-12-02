@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; media-src 'self' blob:; connect-src 'self' https://cdn.tailwindcss.com stun: turn: turns:" />
-  <title>PearTalk — serverless chat, calls & games</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; media-src 'self' blob:; img-src 'self' data:; connect-src 'self' https://cdn.tailwindcss.com stun: turn: turns:" />
+  <title>PearUp — P2P chat, calls & games</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="./style.css" />
 </head>
@@ -36,6 +36,7 @@
       </button>
       <p id="join-status" class="text-sm text-slate-400 mt-4 h-5"></p>
       <p class="text-xs text-slate-500 mt-2">Anyone with the same code joins the same encrypted P2P room — 1v1 or a whole group.</p>
+      <button type="button" class="btn-about text-xs text-slate-500 hover:text-emerald-400 mt-4 underline-offset-2 hover:underline" data-open-about>About PearUp</button>
     </div>
   </div>
 
@@ -52,6 +53,7 @@
       </span>
       <div class="flex-1"></div>
       <span id="me-nick" class="text-sm text-slate-400"></span>
+      <button type="button" id="btn-about" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 text-sm transition" data-open-about title="About PearUp">About</button>
       <button id="btn-leave" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-rose-400 hover:text-rose-300 text-sm transition">Leave room</button>
     </header>
 
@@ -115,6 +117,34 @@
           <div id="quiz-panel" class="hidden"></div>
         </section>
       </main>
+    </div>
+  </div>
+
+  <div id="about-modal" class="about-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="about-title">
+    <div class="about-card join-card rounded-2xl p-6 shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-start gap-3 mb-3">
+        <div class="logo-bubble">🍐</div>
+        <div class="flex-1 min-w-0">
+          <h2 id="about-title" class="text-2xl font-bold tracking-tight">PearUp</h2>
+          <p id="about-tagline" class="text-slate-400 text-sm">P2P rooms with chat, calls and games. No server.</p>
+          <p id="about-version" class="text-sm text-slate-300 mt-1 font-mono"></p>
+        </div>
+        <button type="button" id="about-close" class="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 hover:border-rose-400 text-sm" aria-label="Close">✕</button>
+      </div>
+
+      <div class="about-meta text-sm text-slate-300 space-y-1 mb-4">
+        <div>Author: <button type="button" class="about-link" data-ext="githubUrl">Sumeet</button> · <span class="font-mono text-xs">github.com/sumeet2025</span></div>
+        <div>Repository: <button type="button" class="about-link" data-ext="repoUrl">github.com/sumeet2025/PearUp</button></div>
+        <div>License: Apache-2.0</div>
+        <div>Nostr (Primal): <button type="button" class="about-link" data-ext="primalUrl" id="about-primal"></button></div>
+        <div>Lightning: <span id="about-ln" class="font-mono text-xs"></span> <button type="button" id="about-copy-ln" class="about-copy">Copy</button></div>
+        <div class="break-all">Nostr public key (npub): <span id="about-npub" class="font-mono text-xs"></span> <button type="button" id="about-copy-npub" class="about-copy">Copy</button></div>
+      </div>
+
+      <div id="about-qrs" class="flex flex-wrap gap-4 mb-5"></div>
+
+      <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Versions</h3>
+      <table id="about-versions" class="about-versions text-sm w-full mb-1"></table>
     </div>
   </div>
 

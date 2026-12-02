@@ -18,6 +18,41 @@ This is the `p2p-chess` branch. Rooms and two-player chess work; see [Status](#s
               other peers in the same room topic                multiplexed on each socket)
 ```
 
+
+## About
+
+PearUp is a Keet-like P2P room app: chat, optional audio/video calls, and a Games tab (chess first). No accounts and no central game server — a room code is all you share.
+
+- **Author:** [Sumeet](https://github.com/sumeet2025) ([github.com/sumeet2025](https://github.com/sumeet2025))
+- **Repository:** [github.com/sumeet2025/PearUp](https://github.com/sumeet2025/PearUp)
+- **License:** [Apache-2.0](LICENSE)
+- **Nostr:** `npub19dfd7w8zxfdfywqmqxpt92wq6tx4p0mvfqv6yuyg0cv9d7duj4uskuccks`
+- **Primal profile:** [primal.net/s](https://primal.net/s)
+- **Lightning:** `s@primal.net`
+
+The in-app **About** dialog (button on the join screen and in the main header, and the native About menu) shows these details, two scannable QR codes (Primal profile and Lightning zap, same content as [TVFrame](https://github.com/sumeet2025/tvframe)), and live version numbers.
+
+## Versions
+
+This branch is **0.2.0**. See [CHANGELOG.md](CHANGELOG.md).
+
+Installed versions from `package-lock.json`:
+
+| Package | Version |
+|---|---|
+| PearUp | 0.2.0 |
+| electron | 37.10.3 |
+| pear-runtime | 1.4.0 |
+| bare-sidecar (embeds Bare 1.39.0) | 0.5.18 |
+| hyperswarm | 4.17.2 |
+| hyperdht | 6.37.0 |
+| hypercore-crypto | 3.7.0 |
+| chess.js | 1.4.0 |
+| b4a | 1.9.0 |
+| qrcode | 1.5.4 |
+
+The About dialog also reports Electron, Chromium, Node and Bare versions from the running process.
+
 ## Status
 
 ### What works today

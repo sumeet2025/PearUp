@@ -16,10 +16,14 @@
  *   --bootstrap <h:p> use a private/local HyperDHT bootstrap (dev/testing)
  */
 
-const { app, BrowserWindow, ipcMain, session } = require('electron')
+const { app, BrowserWindow, ipcMain, session, Menu, shell } = require('electron')
 const path = require('node:path')
+const fs = require('node:fs')
+const { execFileSync } = require('node:child_process')
 const PearRuntime = require('pear-runtime')
+const QRCode = require('qrcode')
 const pkg = require('../package.json')
+const author = require('../lib/author.json')
 
 // ---------------------------------------------------------------- CLI flags
 const argv = process.argv.slice(1)
@@ -100,6 +104,154 @@ ipcMain.on('to-worker', (_event, msg) => {
   }
 })
 
+
+// ---------------------------------------------------------------- about
+// Author identity (npub, Primal, Lightning) is copied from TVFrame:
+// https://github.com/sumeet2025/tvframe app/src/main/res/values/strings.xml
+const ALLOWED_EXTERNAL = new Set([
+  author.repoUrl,
+  author.githubUrl,
+  author.primalUrl
+])
+
+function depVersion (name) {
+  try {
+    return require(path.join(__dirname, '..', 'node_modules', name, 'package.json')).version
+  } catch {
+    return null
+  }
+}
+
+function gitCommit () {
+  try {
+    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+      cwd: path.join(__dirname, '..'),
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim() || null
+  } catch {
+    return null
+  }
+}
+
+function bareVersion () {
+  try {
+    const v = require(path.join(__dirname, '..', 'node_modules', 'bare-sidecar', 'versions.json'))
+    return v && v.bare ? v.bare : null
+  } catch {
+    return null
+  }
+}
+
+async function qrDataUrl (content, dark = '#0b0e14') {
+  return QRCode.toDataURL(content, {
+    margin: 2,
+    width: 240,
+    errorCorrectionLevel: 'M',
+    color: { dark, light: '#ffffff' }
+  })
+}
+
+async function collectAbout () {
+  const [primalQr, zapQr] = await Promise.all([
+    qrDataUrl(author.primalUrl, '#0b0e14'),
+    qrDataUrl('lightning:' + author.lightning, '#854d0e')
+  ])
+  return {
+    name: 'PearUp',
+    productName: pkg.productName,
+    description: 'P2P rooms with chat, calls and games. No server.',
+    version: pkg.version,
+    commit: gitCommit(),
+    license: pkg.license,
+    author,
+    versions: {
+      electron: process.versions.electron,
+      chromium: process.versions.chrome,
+      node: process.versions.node,
+      bare: bareVersion(),
+      'pear-runtime': depVersion('pear-runtime'),
+      'bare-sidecar': depVersion('bare-sidecar'),
+      hyperswarm: depVersion('hyperswarm'),
+      hyperdht: depVersion('hyperdht'),
+      'hypercore-crypto': depVersion('hypercore-crypto'),
+      'chess.js': depVersion('chess.js'),
+      b4a: depVersion('b4a')
+    },
+    qr: {
+      primal: { label: 'Follow on Primal', caption: author.primalDisplay, dataUrl: primalQr, content: author.primalUrl },
+      zap: { label: 'Send a Zap', caption: author.lightning, dataUrl: zapQr, content: 'lightning:' + author.lightning }
+    }
+  }
+}
+
+function setupAbout () {
+  app.setAboutPanelOptions({
+    applicationName: 'PearUp',
+    applicationVersion: pkg.version,
+    version: gitCommit() || pkg.version,
+    copyright: '© Sumeet  ·  Apache-2.0',
+    authors: [author.name + ' (' + author.githubUrl.replace('https://', '') + ')'],
+    website: author.repoUrl,
+    credits: 'P2P rooms with chat, calls and games. No server.\nNostr: ' + author.npub + '\n' + author.primalDisplay + '  ·  ' + author.lightning
+  })
+
+  const isMac = process.platform === 'darwin'
+  const template = [
+    ...(isMac
+      ? [{
+          label: 'PearUp',
+          submenu: [
+            { role: 'about' },
+            { type: 'separator' },
+            { role: 'hide' },
+            { role: 'hideOthers' },
+            { role: 'unhide' },
+            { type: 'separator' },
+            { role: 'quit' }
+          ]
+        }]
+      : []),
+    {
+      label: 'File',
+      submenu: [isMac ? { role: 'close' } : { role: 'quit' }]
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }
+      ]
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' }, { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' }
+      ]
+    },
+    {
+      role: 'help',
+      submenu: [
+        ...(!isMac ? [{ role: 'about' }] : []),
+        { label: 'Repository', click: () => shell.openExternal(author.repoUrl) },
+        { label: 'Nostr profile (Primal)', click: () => shell.openExternal(author.primalUrl) }
+      ]
+    }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+ipcMain.handle('about', () => collectAbout())
+ipcMain.handle('open-external', (_e, url) => {
+  if (typeof url === 'string' && ALLOWED_EXTERNAL.has(url)) return shell.openExternal(url)
+  return false
+})
+
 // ------------------------------------------------------------------ window
 async function createWindow () {
   pear = new PearRuntime({
@@ -148,7 +300,7 @@ async function createWindow () {
 }
 
 // ---------------------------------------------------------------- lifecycle
-app.whenReady().then(createWindow)
+app.whenReady().then(() => { setupAbout(); return createWindow() })
 
 app.on('window-all-closed', () => app.quit())
 

@@ -1057,6 +1057,103 @@ function onChessClick (sq, targets) {
   renderChess()
 }
 
+
+/* ---------------------------------------------------------------- about */
+let aboutCache = null
+
+async function loadAbout () {
+  if (aboutCache) return aboutCache
+  if (!window.app.getAbout) return null
+  aboutCache = await window.app.getAbout()
+  return aboutCache
+}
+
+async function openAbout () {
+  const a = await loadAbout()
+  if (!a) return
+  $('about-tagline').textContent = a.description
+  const ver = 'Version ' + a.version + (a.commit ? '  ·  ' + a.commit : '')
+  $('about-version').textContent = ver
+  $('about-primal').textContent = a.author.primalDisplay
+  $('about-ln').textContent = a.author.lightning
+  $('about-npub').textContent = a.author.npub
+
+  const qrs = $('about-qrs')
+  qrs.innerHTML = ''
+  for (const [key, q] of [['primal', a.qr.primal], ['zap', a.qr.zap]]) {
+    if (!q || !q.dataUrl) continue
+    const box = document.createElement('div')
+    box.className = 'about-qr' + (key === 'zap' ? ' zap' : '')
+    const img = document.createElement('img')
+    img.src = q.dataUrl
+    img.alt = q.label
+    img.width = 140
+    img.height = 140
+    const lab = document.createElement('div')
+    lab.className = 'qr-label'
+    lab.textContent = q.label
+    const cap = document.createElement('div')
+    cap.className = 'qr-cap'
+    cap.textContent = q.caption
+    box.appendChild(img)
+    box.appendChild(lab)
+    box.appendChild(cap)
+    qrs.appendChild(box)
+  }
+
+  const table = $('about-versions')
+  table.innerHTML = ''
+  const rows = [
+    ['PearUp', a.version],
+    ['Git commit', a.commit || '—'],
+    ...Object.entries(a.versions).map(([k, v]) => [k, v || '—'])
+  ]
+  for (const [k, v] of rows) {
+    const tr = document.createElement('tr')
+    const td1 = document.createElement('td')
+    td1.textContent = k
+    const td2 = document.createElement('td')
+    td2.textContent = v
+    tr.appendChild(td1)
+    tr.appendChild(td2)
+    table.appendChild(tr)
+  }
+
+  $('about-modal').classList.remove('hidden')
+}
+
+function closeAbout () {
+  $('about-modal').classList.add('hidden')
+}
+
+function wireAbout () {
+  document.querySelectorAll('[data-open-about]').forEach((b) => { b.onclick = () => openAbout() })
+  $('about-close').onclick = closeAbout
+  $('about-modal').addEventListener('click', (e) => { if (e.target === $('about-modal')) closeAbout() })
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('about-modal').classList.contains('hidden')) closeAbout()
+  })
+  document.querySelectorAll('.about-link[data-ext]').forEach((b) => {
+    b.onclick = async () => {
+      const a = await loadAbout()
+      const url = a && a.author && a.author[b.dataset.ext]
+      if (url && window.app.openExternal) window.app.openExternal(url)
+    }
+  })
+  const copy = (id, getText) => {
+    $(id).onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(getText())
+        toast('Copied.')
+      } catch {
+        toast(getText())
+      }
+    }
+  }
+  copy('about-copy-npub', () => $('about-npub').textContent)
+  copy('about-copy-ln', () => $('about-ln').textContent)
+}
+
 /* ------------------------------------------------------------------ init */
 function init () {
   $('room-input').value = randomRoomCode()
@@ -1103,6 +1200,7 @@ function init () {
   renderChess()
 
   renderGame()
+  wireAbout()
 }
 
 init()
