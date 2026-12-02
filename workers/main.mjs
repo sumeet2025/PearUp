@@ -57,6 +57,22 @@ ipc.on('data', (chunk) => {
   }
 })
 
+// If the parent (Electron) goes away without a clean shutdown, our IPC pipe
+// ends. Leave the swarm and exit instead of lingering as an orphan process.
+let exiting = false
+function shutdown () {
+  if (exiting) return
+  exiting = true
+  const timer = setTimeout(() => Bare.exit(0), 2000)
+  room.destroy().catch(() => {}).finally(() => {
+    clearTimeout(timer)
+    Bare.exit(0)
+  })
+}
+ipc.on('end', shutdown)
+ipc.on('close', shutdown)
+ipc.on('error', shutdown)
+
 // Last-resort safety net: report instead of letting Bare abort the worker.
 Bare.on('unhandledRejection', (err) => toastError('Unexpected error: ', err))
 Bare.on('uncaughtException', (err) => toastError('Unexpected error: ', err))

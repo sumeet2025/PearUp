@@ -68,8 +68,9 @@
           <button id="btn-hangup" class="side-btn side-btn-danger hidden">📞&nbsp; Hang up</button>
         </div>
 
-        <div class="px-4 pt-5 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Game</div>
+        <div class="px-4 pt-5 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Games</div>
         <div class="px-3 space-y-2 pb-4">
+          <button id="btn-chess" class="side-btn">♟️&nbsp; Play chess</button>
           <button id="btn-game" class="side-btn">⚡&nbsp; Start Blitz Quiz</button>
         </div>
 
@@ -91,7 +92,7 @@
         <!-- tabs -->
         <nav class="flex items-center gap-1 px-3 pt-2 shrink-0">
           <button id="tab-chat" class="tab-btn tab-active">💬 Chat</button>
-          <button id="tab-game" class="tab-btn">⚡ Game <span id="game-dot" class="hidden inline-block w-2 h-2 rounded-full bg-emerald-400 ml-1"></span></button>
+          <button id="tab-game" class="tab-btn">🎮 Games <span id="game-dot" class="hidden inline-block w-2 h-2 rounded-full bg-emerald-400 ml-1"></span></button>
         </nav>
 
         <!-- chat panel -->
@@ -105,7 +106,14 @@
         </section>
 
         <!-- game panel -->
-        <section id="game-panel" class="hidden flex-1 min-h-0 overflow-y-auto p-4"></section>
+        <section id="game-panel" class="hidden flex-1 min-h-0 overflow-y-auto p-4">
+          <div class="flex gap-2 mb-4">
+            <button id="gtab-chess" class="tab-btn tab-active">♟️ Chess</button>
+            <button id="gtab-quiz" class="tab-btn">⚡ Blitz Quiz</button>
+          </div>
+          <div id="chess-panel"></div>
+          <div id="quiz-panel" class="hidden"></div>
+        </section>
       </main>
     </div>
   </div>

@@ -1,6 +1,6 @@
 # 🍐 PearTalk
 
-**Serverless P2P chat + audio/video calls + games** — a Keet-style desktop app built on **Pear Runtime + Electron + Hyperswarm**, following the official `hello-pear-electron` template architecture.
+**Serverless P2P chat + audio/video calls + games (chess, Blitz Quiz)** — a Keet-style desktop app built on **Pear Runtime + Electron + Hyperswarm**, following the official `hello-pear-electron` template architecture.
 
 No accounts. No servers. A room code is all you share.
 
@@ -20,11 +20,12 @@ No accounts. No servers. A room code is all you share.
 
 1. **Three layers, strict separation.** All networking lives in the **Bare worker** (`workers/main.mjs`). The Electron main process only boots `pear-runtime`, spawns the worker (`pear.run`), and shuttles newline-delimited JSON between worker and renderer. The renderer never touches the network directly — it sends commands through `window.app`.
 2. **One swarm, multiplexed channels.** Chat, call signaling/control, and game actions all ride the *same* Hyperswarm Noise streams as JSON envelopes `{ ch: 'sys'|'chat'|'call'|'game', … }`, so everything runs simultaneously on a single room connection.
-3. **Room Code → topic.** `topic = hypercore-crypto.discoveryKey('peartalk/v1/room/<code>')` — a deterministic 32-byte topic from any string. Same code = same room, for 1v1 or groups.
+3. **Room Code → topic.** `topic = hypercore-crypto.hash('pearup:room:' + code.trim().toLowerCase())` (`lib/topic.mjs`) — a deterministic 32-byte topic from any string. Same code = same room, for 1v1 or groups. (An earlier version called `discoveryKey()` here, which only accepts a 32-byte key and crashed the worker on every join.)
 4. **Roster gossip.** Presence is exchanged as timestamped roster reports (heartbeat every 5 s, TTL 15 s, self-reports win, tombstones on explicit leave) with uid-deduped flooding — so the participant list, call roster, and chat work even when the swarm isn't a perfect full mesh, and join/leave is handled gracefully.
 5. **Calls = WebRTC mesh, signaling over the swarm.** Call participation is carried in the roster; WebRTC offers/answers/ICE candidates are routed as targeted `call/signal` messages over the encrypted P2P connections. Media itself flows via WebRTC's own ICE/DTLS (host candidates on LAN, public STUN across NAT). The peer with the smaller id offers first — no glare. 1v1 and group calls are the same code path (mesh scales fine to ~4–6).
 6. **Host-authoritative games.** Whoever starts the game becomes the Host: their worker validates every action and is the *only* broadcaster of game state. State is **sanitized** — the correct quiz answer never leaves the host before the reveal phase. If the host leaves, the game aborts cleanly on every client.
 7. **Game = "Blitz Quiz".** 5 multiple-choice questions, everyone answers at once (2–4 players), 100 pts + up to 50 speed bonus. Fast, voice-friendly, and multiplayer out of the box.
+8. **Chess = no host.** Each player's worker runs [chess.js](https://github.com/jhlywa/chess.js) and validates *every* move — its own and the opponent's. A move is a small message `{ ply, move: { from, to, promotion? }, fen, san }`. The receiver accepts it only if it is for the current game, from the player whose turn it is, the next ply, legal, and produces the same FEN. Otherwise it replies `reject`; a legal move that yields a different FEN flags a **desync** and blocks play until a rematch. Colors are fixed in the invite; rematch swaps them.
 
 ## Project layout
 
@@ -37,9 +38,15 @@ peartalk/
 ├── renderer/
 │   ├── index.html        # layout (Tailwind via CDN)
 │   ├── style.css         # theme, tiles, game board (works even if CDN is blocked)
-│   └── app.js            # UI state, WebRTC mesh, chat, game board
-└── workers/
-    └── main.mjs          # ALL P2P logic: rooms, gossip, chat, signaling, game host
+│   └── app.js            # UI state, WebRTC mesh, chat, quiz + chess boards
+├── workers/
+│   └── main.mjs          # Bare worker: thin Bare.IPC shell around lib/room.mjs
+├── lib/
+│   ├── topic.mjs         # room code -> 32-byte Hyperswarm topic
+│   ├── room.mjs          # ALL P2P logic: rooms, gossip, chat, signaling, games
+│   └── chess-session.mjs # chess rules/validation per peer (chess.js)
+├── scripts/testnet.mjs   # local HyperDHT for offline / same-machine testing
+└── test/                 # node --test: topic, testnet chat, chess, Bare e2e
 ```
 
 ## Setup
@@ -87,6 +94,29 @@ npm run start:2  # terminal 2 — instance B (uses ./.instances/2)
 > can't share one webcam. Use **Audio call** for single-machine tests, or run the
 > instances on two machines for full video.
 
+### A2. Two instances without the internet (local DHT)
+
+```bash
+npm run testnet                                   # terminal 1: prints 127.0.0.1:49736
+npm start -- --bootstrap 127.0.0.1:49736          # terminal 2
+npm run start:2 -- --bootstrap 127.0.0.1:49736    # terminal 3
+```
+
+### Chess
+
+1. Both join the same room code.
+2. **Games → Chess** (or **♟️ Play chess** in the sidebar), pick the opponent, **Challenge**.
+3. The other side clicks **Accept**. Click a piece to see its legal moves, click a target to move. Pick the promotion piece in the dropdown before promoting.
+4. **Resign** ends the game; **Rematch** starts a new one with colors swapped.
+
+### Automated tests
+
+```bash
+npm test
+```
+
+Runs topic derivation, two Hyperswarm peers discovering each other and chatting on a local HyperDHT testnet, chess rules (illegal / out-of-turn / wrong ply / desync / promotion / mate / resign), a full chess game over the swarm including rejected bogus moves, and an end-to-end run through two real Bare workers.
+
 ### B. Two or more machines
 
 Same steps — install on each machine, share the room code out-of-band. Machines must reach the internet (Hyperswarm DHT + hole-punching handles NATs in most home/corporate networks). On the same LAN, discovery is near-instant.
@@ -115,6 +145,9 @@ Envelopes over each Noise stream, one JSON object per line:
 Renderer ↔ worker is the same idea over `Bare.IPC`: commands `join / leave / chat / call-join / call-leave / signal / game-start / game-action / game-end / state`, events `status / peers / chat / call / signal / game / toast / worker-*`.
 
 ## Known limitations (honest MVP list)
+
+- **Chess sender identity is not cryptographically bound.** Messages carry a self-chosen peer id; we only accept chess messages over the direct connection to that peer when one exists. Signing moves with a persistent keypair is the next step (also needed for cards/poker).
+- **Peer ids are per-launch**, so a game can't be resumed after a restart or disconnect. A desync is detected and blocks play, but there is no automatic resync yet — start a rematch.
 
 - **No TURN server** — WebRTC needs some ICE path; on very restrictive symmetric NATs calls may fail while chat/games (which use Hyperswarm's own hole-punching) still work. Add a TURN server to `ICE_SERVERS` in `renderer/app.js` for production.
 - Chat history is in-memory per session (Hypercore persistence is the planned upgrade — `pear.storage` is already plumbed to the worker).
