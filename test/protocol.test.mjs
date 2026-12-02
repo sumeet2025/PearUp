@@ -41,7 +41,11 @@ test('control characters are stripped and nicknames are capped', () => {
 
 test('roster, hello, full and chess moves validate', () => {
   assert.ok(validateEnvelope({ ch: 'sys', t: 'roster', from: ID, members: [{ id: ID, nick: 'a', inCall: true, kind: 'video' }], ts: 1 }))
-  const h = validateEnvelope({ ch: 'sys', t: 'hello', id: ID, nick: 'a', name: '  My room  ', max: 4 })
+  const IPK = 'a'.repeat(64)
+  const ISIG = 'b'.repeat(128)
+  assert.equal(validateEnvelope({ ch: 'sys', t: 'hello', id: ID, nick: 'a' }), null, 'hello without a device identity is refused')
+  const h = validateEnvelope({ ch: 'sys', t: 'hello', id: ID, ipk: IPK, isig: ISIG, nick: 'a', name: '  My room  ', max: 4 })
+  assert.equal(h.ipk, IPK)
   assert.equal(h.name, 'My room')
   assert.equal(h.max, 4)
   assert.equal(validateEnvelope({ ch: 'sys', t: 'full', max: 2, name: 'x' }).max, 2)

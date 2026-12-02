@@ -68,3 +68,39 @@ test('a codec can encrypt the file', () => {
   const t = createSavedRooms({ file, codec })
   assert.equal(t.load().rooms.length, 1)
 })
+
+test('the pinned owner key and the owner-signed ban list are saved per room', async () => {
+  const { generateIdentity, signBans } = await import('../lib/identity.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearup-sr-'))
+  const file = path.join(dir, 'r.json')
+  const s = createSavedRooms({ file })
+  s.load()
+  s.upsert(rec('aaaaaaaa'))
+  const owner = generateIdentity()
+  const list = { v: 1, room: 'aaaaaaaa', owner: owner.id, seq: 2, ts: 5, bans: [{ ipk: 'cd'.repeat(32), nick: 'user4', ts: 4 }] }
+  const bans = { list, sig: signBans(owner, list) }
+  s.setOwnership('aaaaaaaa', { ownerKey: owner.id, bans })
+  // a second app start reads the same file
+  const s2 = createSavedRooms({ file })
+  const r = s2.load().rooms[0]
+  assert.equal(r.ownerKey, owner.id)
+  assert.deepEqual(r.bans, bans)
+  // junk is dropped, not trusted
+  s2.setOwnership('aaaaaaaa', { ownerKey: 'nope', bans: { list: { v: 2 }, sig: 'x' } })
+  const r2 = s2.list().rooms[0]
+  assert.equal(r2.ownerKey, owner.id)
+  assert.equal(r2.bans, null)
+})
+
+test('the device identity is created once per profile and read back', async () => {
+  const { loadOrCreateIdentity } = await import('../lib/identity-store.mjs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearup-id-'))
+  const file = path.join(dir, 'identity.json')
+  const a = loadOrCreateIdentity({ file })
+  const b = loadOrCreateIdentity({ file })
+  assert.equal(a.id, b.id)
+  assert.match(a.id, /^[0-9a-f]{64}$/)
+  assert.equal(fs.statSync(file).mode & 0o077, 0)
+  const other = loadOrCreateIdentity({ file: path.join(dir, 'other.json') })
+  assert.notEqual(other.id, a.id)
+})

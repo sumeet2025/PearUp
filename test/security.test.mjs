@@ -5,16 +5,24 @@ import b4a from 'b4a'
 import { startTestnet, makePeer, joinedPair, newInvite } from './helpers.mjs'
 import { deriveInviteKeys } from '../lib/invite.mjs'
 import { makeProof } from '../lib/auth.mjs'
+import { generateIdentity, signHello } from '../lib/identity.mjs'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const ID = 'aaaaaaaaaaaaaaaa'
 
 // A raw wire client: joins the room's topic without the app, optionally
 // proving the secret (a malicious *member* who holds the invite).
-async function rawClient (testnet, invite, { prove = false, secret = null } = {}) {
+async function rawClient (testnet, invite, { prove = false, secret = null, hello = false } = {}) {
+  const ident = generateIdentity()
   const keys = deriveInviteKeys(invite)
   const swarm = new Hyperswarm({ bootstrap: testnet.bootstrap })
   const state = { socket: null, closed: false, received: [], swarm }
+  state.send = (obj) => state.socket && !state.socket.destroyed && state.socket.write((typeof obj === 'string' ? obj : JSON.stringify(obj)) + '\n')
+  // a properly signed hello (the device identity step every member performs)
+  state.hello = (id = ID, nick = 'raw') => state.send({
+    ch: 'sys', t: 'hello', id, nick, ipk: ident.id,
+    isig: signHello(ident, state.socket.handshakeHash, state.socket.publicKey, state.socket.remotePublicKey, id)
+  })
   swarm.on('connection', (socket) => {
     state.socket = socket
     socket.on('error', () => {})
@@ -23,6 +31,7 @@ async function rawClient (testnet, invite, { prove = false, secret = null } = {}
     if (prove) {
       socket.write(JSON.stringify({ ch: 'auth', t: 'proof', proof: makeProof(secret || keys.secret, socket.handshakeHash, socket.publicKey) }) + '\n')
     }
+    if (prove && hello) state.hello()
   })
   swarm.join(keys.topic, { client: true, server: true })
   await swarm.flush()
@@ -90,7 +99,7 @@ test('a raw peer with a bad proof gets nothing and is disconnected', { timeout: 
 
 test('malformed, schema-invalid and oversized messages never crash the worker', { timeout: 60000 }, async (t) => {
   const { testnet, invite, a } = await withHonest(t)
-  const atk = await rawClient(testnet, invite, { prove: true })
+  const atk = await rawClient(testnet, invite, { prove: true, hello: true })
   t.after(() => atk.destroy())
   await atk.waitConnected()
   await sleep(800)
@@ -131,7 +140,7 @@ test('malformed, schema-invalid and oversized messages never crash the worker', 
 
 test('flooding is rate-limited and the flooder is cut off', { timeout: 60000 }, async (t) => {
   const { testnet, invite, a } = await withHonest(t)
-  const atk = await rawClient(testnet, invite, { prove: true })
+  const atk = await rawClient(testnet, invite, { prove: true, hello: true })
   t.after(() => atk.destroy())
   await atk.waitConnected()
   await sleep(800)
@@ -174,4 +183,34 @@ test('blocking a peer by key removes them and ignores them from then on', { time
   // unblock lets the key connect again
   await a.send({ cmd: 'peer-unblock', key: gra.key })
   await a.waitFor((e) => e.ev === 'blocked' && e.list.length === 0, 10000, 'unblocked')
+})
+
+test('a member cannot claim another device identity, and cannot skip the identity step', { timeout: 60000 }, async (t) => {
+  const { testnet, invite, a } = await withHonest(t)
+  const real = generateIdentity()
+
+  // claims someone else's identity key but signs with its own
+  const forger = await rawClient(testnet, invite, { prove: true })
+  t.after(() => forger.destroy())
+  await forger.waitConnected()
+  const mine = generateIdentity()
+  forger.send({
+    ch: 'sys', t: 'hello', id: ID, nick: 'forger', ipk: real.id,
+    isig: signHello(mine, forger.socket.handshakeHash, forger.socket.publicKey, forger.socket.remotePublicKey, ID)
+  })
+  await a.waitFor((e) => e.ev === 'security' && e.kind === 'bad-identity', 15000, 'forged identity detected')
+  await sleep(500)
+  assert.ok(forger.closed, 'the forger is disconnected')
+  assert.ok(![...a.events].reverse().find((e) => e.ev === 'peers').peers.some((p) => p.nick === 'forger'))
+
+  // chat before any hello: dropped and cut off (the forger is gone, so the only peer is the honest member)
+  await forger.destroy()
+  await sleep(500)
+  const skipper = await rawClient(testnet, invite, { prove: true })
+  t.after(() => skipper.destroy())
+  await skipper.waitConnected()
+  skipper.send({ ch: 'chat', t: 'msg', from: ID, nick: 'skip', text: 'no identity', ts: 1, uid: 'zz1' })
+  await sleep(2500)
+  assert.ok(skipper.closed)
+  assert.ok(!a.events.some((e) => e.ev === 'chat' && e.text === 'no identity'))
 })

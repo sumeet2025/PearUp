@@ -94,6 +94,17 @@ function startWorker () {
   worker.on('close', () => {
     sendToRenderer({ ev: 'worker-closed' })
   })
+
+  // Give the worker this profile's long-lived device identity (kept in userData,
+  // encrypted with the OS keychain where available). Blocks and bans follow it.
+  getIdentitySeed()
+    .then((seed) => { if (worker) worker.write(JSON.stringify({ cmd: 'set-identity', seed }) + '\n') })
+    .catch((err) => console.error('[peartalk] identity:', err))
+}
+
+async function getIdentitySeed () {
+  const { loadOrCreateIdentity } = await import('../lib/identity-store.mjs')
+  return loadOrCreateIdentity({ file: path.join(app.getPath('userData'), 'identity.json'), codec: makeCodec() }).seed
 }
 
 ipcMain.on('to-worker', (_event, msg) => {
@@ -260,12 +271,10 @@ ipcMain.handle('open-external', (_e, url) => {
 // The invite is a secret, so the file is encrypted with the OS keychain
 // (Electron safeStorage) when available, and always owner-only (0600).
 let savedRooms = null
-async function getSavedRooms () {
-  if (savedRooms) return savedRooms
-  const { createSavedRooms } = await import('../lib/saved-rooms.mjs')
+function makeCodec () {
   const { safeStorage } = require('electron')
   const MAGIC = Buffer.from('PUENC1')
-  const codec = {
+  return {
     encode (text) {
       if (safeStorage.isEncryptionAvailable()) return Buffer.concat([MAGIC, safeStorage.encryptString(text)])
       return Buffer.from(text, 'utf8')
@@ -275,6 +284,11 @@ async function getSavedRooms () {
       return buf.toString('utf8')
     }
   }
+}
+async function getSavedRooms () {
+  if (savedRooms) return savedRooms
+  const { createSavedRooms } = await import('../lib/saved-rooms.mjs')
+  const codec = makeCodec()
   savedRooms = createSavedRooms({ file: path.join(app.getPath('userData'), 'rooms.json'), codec })
   savedRooms.load()
   return savedRooms
@@ -292,6 +306,7 @@ ipcMain.handle('rooms', async (_e, op, arg) => {
       case 'setOpen': return { ok: true, ...store.setOpen(String(arg.id), !!arg.open) }
       case 'setMeta': return { ok: true, ...store.setMeta(String(arg.id), arg) }
       case 'setBlocked': return { ok: true, ...store.setBlocked(String(arg.id), arg.list) }
+      case 'setOwnership': return { ok: true, ...store.setOwnership(String(arg.id), arg) }
     }
     return { ok: false, error: 'unknown op' }
   } catch (err) {

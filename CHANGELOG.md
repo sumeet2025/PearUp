@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.2 — 2 Dec 2026
+
+Blocks that stick, and owner bans (from the three-person test: a blocked person came back by leaving and rejoining).
+
+- **Why the block did not stick.** The block was tied to a connection key that Hyperswarm changes every time a room is opened, so a rejoining person looked like a new device. Every app profile now has a **persistent device identity** (Ed25519, `identity.json`, OS-keychain encrypted where available) that is proven in the handshake by signing that connection's Noise handshake hash. **Blocks are keyed by this identity**, so they survive rejoin, a new nickname and an app restart (they are saved with the room).
+- **Owner bans.** The room creator's identity is the owner key, shared in the handshake and pinned by each member. The owner can ban a device (🔨 in the participants list) and **unban** it (owner panel). The ban list is **signed by the owner**, numbered, bound to the room, passed on between members, saved with the room and applied on every connection, so every member refuses a banned identity's handshake, chat, calls and games, even when the owner is offline. Members ignore ban lists, "removed" notices and key changes that are not signed by the pinned owner. The banned person sees **Removed by owner**.
+- **Kick and rotate.** The owner can generate new room words and send them, signed, over the authenticated connections to everyone still connected (banned devices are not), who move to the new room automatically with their blocks and the ban list. The README says plainly that this is the only full guarantee without a server, since a person can discard their identity.
+- **Clear labels for the two options.** ⛔ *Block on this device only* (anyone) and 🔨 *Ban from room* (owner only), with confirmations that explain the difference.
+- **Hello first.** A connection must complete the identity step before anything else is accepted; claiming another device's identity or skipping the step cuts the connection off.
+- Not built: owner-appointed moderators.
+- Tests: 72 (new: block persists across rejoin with a new name and an app restart, owner ban enforced by other members including with the owner offline, unban, forged ban lists / "removed" notices / key changes ignored, saved ban list applied without the owner, rotation moves members and leaves the banned identity behind, identity impersonation and skipped-hello refused, saved owner key and bans, identity file).
+
 ## 0.3.1 — 2 Dec 2026
 
 Fixes from the first two-PC retest of 0.3.0.

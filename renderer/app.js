@@ -109,6 +109,7 @@ function ensureRoom (id) {
     R = {
       id, name: '', max: null, owner: false, kind: 'invite', mode: 'standard', invite: '',
       selfId: null, joined: false, connecting: false, peerCount: 0, offlineCount: 0, unread: 0,
+      ownerKey: '', iAmOwner: false, bans: [],
       peers: [], chat: [], blocked: [], call: [], game: null, chess: null
     }
     S.rooms.set(id, R)
@@ -190,7 +191,8 @@ function openSaved (rec, { activate = true } = {}) {
   window.app.send({
     cmd: 'join', nick,
     ...(rec.kind === 'short' ? { code: rec.invite, allowShort: true } : { invite: rec.invite }),
-    owner: rec.owner, name: rec.name, max: rec.max, blocked: rec.blocked
+    owner: rec.owner, name: rec.name, max: rec.max, blocked: rec.blocked,
+    ownerKey: rec.ownerKey || undefined, bans: rec.bans || undefined
   })
 }
 
@@ -333,6 +335,7 @@ function activateRoom (id) {
     if (R.chess) onChessState(R.chess)
     else renderChess()
     renderBlocked()
+    renderOwnerBox()
     send({ cmd: 'state', room: id })
   }
   R.unread = 0
@@ -392,7 +395,10 @@ function onRoomEvent (R, msg) {
   switch (msg.ev) {
     case 'room-opened': {
       Object.assign(R, { name: msg.name || R.name, max: msg.max || R.max, owner: !!msg.owner, kind: msg.kind, mode: msg.mode, invite: msg.invite })
+      R.ownerKey = msg.ownerKey || R.ownerKey
+      R.iAmOwner = !!msg.iAmOwner
       saveOpened(R)
+      restoreSaved(R)
       const want = S.pendingActivate
       if (want === '*' || want === R.id || !S.active) {
         S.pendingActivate = null
@@ -406,10 +412,12 @@ function onRoomEvent (R, msg) {
       R.connecting = !!msg.connecting
       R.peerCount = msg.peerCount || 0
       R.offlineCount = msg.offlineCount || 0
+      R.ownerKey = msg.ownerKey || ''
+      R.iAmOwner = !!msg.iAmOwner
       if (msg.selfId) R.selfId = msg.selfId
       if (msg.name) R.name = msg.name
       if (msg.max) R.max = msg.max
-      if (isActive) { S.joined = R.joined; S.selfId = R.selfId; updateHeader() }
+      if (isActive) { S.joined = R.joined; S.selfId = R.selfId; updateHeader(); renderOwnerBox(); renderPeers() }
       renderRoomsStrip()
       break
     case 'room-meta':
@@ -449,6 +457,20 @@ function onRoomEvent (R, msg) {
       if (R.invite) window.app.rooms('setBlocked', { id: R.id, list: R.blocked })
       if (isActive) renderBlocked()
       break
+    case 'bans':
+      R.bans = msg.list || []
+      if (isActive) renderOwnerBox()
+      break
+    case 'room-state':
+      // remember the pinned owner key and the owner's signed ban list for this room
+      if (R.invite) window.app.rooms('setOwnership', { id: R.id, ownerKey: msg.ownerKey || '', bans: msg.bans || null })
+      break
+    case 'removed':
+      if (S.freshRooms.has(R.id)) window.app.rooms('forget', R.id).then(refreshSaved)
+      toast(`Removed by owner: you were removed from ${roomTitle(R)} and can't rejoin it.`, 'error')
+      setJoinStatus('Removed by owner. Ask them for access if this is a mistake.', true)
+      S.pendingActivate = null
+      break
     case 'security':
       toast(securityText(msg, R), 'error')
       break
@@ -460,6 +482,11 @@ function onRoomEvent (R, msg) {
       S.pendingActivate = null
       break
     }
+    case 'room-rotating':
+      // the owner changed the room words: follow to the new room
+      if (isActive) S.pendingActivate = msg.to
+      toast(`The owner changed the words of ${roomTitle(R)}. Moving to the new room…`)
+      break
     case 'room-closed':
       closedRoom(R, msg)
       break
@@ -478,9 +505,24 @@ function securityText (msg, R) {
     oversized: `${who} sent an oversized message and was blocked.`,
     flood: `${who} was flooding the room and was blocked.`,
     malformed: `${who} sent malformed messages and was blocked.`,
+    'bad-identity': 'A device claimed an identity it could not prove and was refused.',
+    'no-hello': 'A device skipped the identity step and was refused.',
+    'bad-bans': 'A ban list that was not signed by the room owner was ignored.',
+    'bad-rotate': 'A key-change notice that was not signed by the room owner was ignored.',
+    'owner-conflict': 'A device claimed to be the room owner; this device keeps the owner it already knows.',
     'handler-error': 'A bad message was ignored.'
   }
   return `${roomTitle(R)}: ${t[msg.kind] || 'A suspicious message was blocked.'}`
+}
+
+// What this device remembers about a room (local blocks, pinned owner, last
+// owner-signed ban list) is applied as soon as it opens, however it was opened.
+function restoreSaved (R) {
+  const rec = S.saved.find((r) => r.id === R.id)
+  if (!rec) return
+  if ((rec.blocked && rec.blocked.length) || rec.ownerKey || rec.bans) {
+    send({ cmd: 'restore', room: R.id, blocked: rec.blocked, ownerKey: rec.ownerKey || undefined, bans: rec.bans || undefined })
+  }
 }
 
 async function saveOpened (R) {
@@ -500,7 +542,12 @@ function closedRoom (R, msg) {
   R.joined = false
   R.connecting = false
   S.rooms.delete(R.id)
-  if (msg.reason !== 'shutdown') window.app.rooms('setOpen', { id: R.id, open: false }).then(refreshSaved)
+  if (msg.reason === 'rotated') {
+    // the old words are retired: drop the old entry (the new room is saved when it opens)
+    window.app.rooms('forget', R.id).then(refreshSaved)
+  } else if (msg.reason !== 'shutdown') {
+    window.app.rooms('setOpen', { id: R.id, open: false }).then(refreshSaved)
+  }
   if (msg.reason === 'left') toast(`Left ${roomTitle(R)}. It stays in your list.`)
   if (wasActive) {
     hangUp({ silent: true })
@@ -552,6 +599,7 @@ function resetLocalState () {
   S.call.participants = []
   renderPeers()
   renderChess()
+  renderOwnerBox()
   $('chat-log').innerHTML = ''
   renderGame()
 }
@@ -723,6 +771,46 @@ function renderBlocked () {
   }
 }
 
+function R_isOwner () {
+  const R = activeRoom()
+  return !!(R && R.iAmOwner)
+}
+
+// Owner-only panel: who is banned (with Unban) and the "kick and rotate" button.
+function renderOwnerBox () {
+  const R = activeRoom()
+  const box = $('owner-box')
+  if (!box) return
+  const show = !!(R && R.joined && R.iAmOwner)
+  box.classList.toggle('hidden', !show)
+  if (!show) return
+  const list = R.bans || []
+  $('ban-title').textContent = list.length ? `Banned from this room (${list.length})` : 'Nobody is banned'
+  const ul = $('ban-list')
+  ul.innerHTML = ''
+  for (const b of list) {
+    const li = document.createElement('li')
+    li.className = 'flex items-center gap-2'
+    const nm = document.createElement('span')
+    nm.className = 'truncate flex-1'
+    nm.textContent = `${b.nick} · ${b.ipk.slice(0, 8)}`
+    const un = document.createElement('button')
+    un.className = 'mini-btn'
+    un.textContent = 'Unban'
+    un.onclick = () => send({ cmd: 'peer-unban', key: b.ipk })
+    li.appendChild(nm)
+    li.appendChild(un)
+    ul.appendChild(li)
+  }
+}
+
+function rotateWords () {
+  const R = activeRoom()
+  if (!R || !R.iAmOwner) return
+  if (!confirm('Kick and rotate: create NEW room words?\n\nEveryone connected who is not banned is moved to the new words automatically. Anyone who is offline now, or who has only the old words, can no longer join. Do this when a banned person may come back with a new identity.')) return
+  send({ cmd: 'rotate-words' })
+}
+
 /* ------------------------------------------------------------------ peers */
 function renderPeers () {
   const ul = $('participants')
@@ -757,6 +845,12 @@ function renderPeers () {
       b.textContent = 'offline · reconnecting…'
       badges.appendChild(b)
     }
+    if (p.isOwner) {
+      const b = document.createElement('span')
+      b.className = 'badge badge-host'
+      b.textContent = '👑 owner'
+      badges.appendChild(b)
+    }
     if (S.game && S.game.host === p.id && ['waiting', 'question', 'reveal', 'final'].includes(S.game.phase)) {
       const b = document.createElement('span')
       b.className = 'badge badge-host'
@@ -774,13 +868,25 @@ function renderPeers () {
       const blk = document.createElement('button')
       blk.className = 'block-btn mini-btn danger'
       blk.textContent = '⛔'
-      blk.title = 'Remove and block this device (' + p.key.slice(0, 8) + ')'
+      blk.title = 'Block on this device only (' + p.key.slice(0, 8) + '): you stop seeing them, other members still do'
       blk.onclick = () => {
-        if (confirm(`Block ${p.nick} (${p.key.slice(0, 8)}) on this device? They are disconnected, and this device ignores them from now on.`)) {
+        if (confirm(`Block ${p.nick} on this device only?\n\nThis device disconnects them and ignores them from now on, even if they rejoin under another name. Other members are not affected.${R_isOwner() ? '\n\nTo remove them for everyone, use the 🔨 ban button.' : ''}`)) {
           send({ cmd: 'peer-block', id: p.key })
         }
       }
       li.appendChild(blk)
+      if (R_isOwner() && p.ident) {
+        const ban = document.createElement('button')
+        ban.className = 'block-btn mini-btn danger'
+        ban.textContent = '🔨'
+        ban.title = 'Ban from this room (owner): removed for everyone, refused on rejoin'
+        ban.onclick = () => {
+          if (confirm(`Ban ${p.nick} from this room?\n\nThey are removed for every member and refused when they come back with the same link, even under a new name. You can unban them later.`)) {
+            send({ cmd: 'peer-ban', id: p.ident })
+          }
+        }
+        li.appendChild(ban)
+      }
     }
     ul.appendChild(li)
   }
@@ -1730,6 +1836,7 @@ function init () {
   $('invite-copy-words').onclick = () => { const R = activeRoom(); if (R) copyText(R.invite, 'Invite words copied.') }
   $('invite-copy-link').onclick = () => { const R = activeRoom(); if (R) copyText('pearup://join/' + R.invite.split(' ').join('-'), 'Invite link copied.') }
   $('invite-save-qr').onclick = saveQrPng
+  $('btn-rotate').onclick = rotateWords
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
     closeInvite()

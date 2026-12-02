@@ -33,7 +33,8 @@ function toastError (prefix, err) {
   emit('toast', { text: prefix + (err && err.message || err), level: 'error' })
 }
 
-const room = createRoomManager({ emit, swarmOptions })
+// the device identity arrives from the Electron main process (set-identity)
+const room = createRoomManager({ emit, swarmOptions, waitForIdentity: true })
 
 let ibuf = ''
 ipc.on('data', (chunk) => {

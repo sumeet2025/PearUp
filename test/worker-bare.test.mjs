@@ -58,6 +58,10 @@ test('two Bare workers join a room and chat over a local DHT', { timeout: 90000 
   await a.waitFor((e) => e.ev === 'worker-ready', 20000, 'A ready')
   await b.waitFor((e) => e.ev === 'worker-ready', 20000, 'B ready')
 
+  // the app hands each worker its profile's device identity at start
+  a.send({ cmd: 'set-identity', seed: '11'.repeat(32) })
+  b.send({ cmd: 'set-identity', seed: '22'.repeat(32) })
+
   // real 6-word invite; the worker derives topic + secret with the real Argon2id
   const inv = generateInvite()
   a.send({ cmd: 'create', name: 'E2E room', max: 4, nick: 'Ada' })

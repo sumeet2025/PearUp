@@ -116,8 +116,14 @@
         <div class="px-4 pt-4 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Participants</div>
         <ul id="participants" class="px-2 space-y-1 overflow-y-auto"></ul>
         <div id="blocked-box" class="hidden px-4 pt-3 text-xs text-slate-500">
-          <div class="mb-1">Blocked on this device</div>
+          <div class="mb-1">Blocked on this device only</div>
           <ul id="blocked-list" class="space-y-1"></ul>
+        </div>
+        <div id="owner-box" class="hidden px-4 pt-3 text-xs text-slate-500">
+          <div class="mb-1 font-semibold uppercase tracking-wider">Room owner</div>
+          <div id="ban-title" class="mb-1">Nobody is banned</div>
+          <ul id="ban-list" class="space-y-1"></ul>
+          <button id="btn-rotate" class="mini-btn mt-2" title="New room words for everyone who is not banned">🔑 Kick &amp; rotate words</button>
         </div>
 
         <div class="px-4 pt-5 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Call</div>

@@ -34,13 +34,13 @@ The in-app **About** dialog (button on the join screen and in the main header, a
 
 ## Versions
 
-This branch is **0.3.1**. See [CHANGELOG.md](CHANGELOG.md).
+This branch is **0.3.2**. See [CHANGELOG.md](CHANGELOG.md).
 
 Installed versions from `package-lock.json`:
 
 | Package | Version |
 |---|---|
-| PearUp | 0.3.1 |
+| PearUp | 0.3.2 |
 | electron | 37.10.3 |
 | pear-runtime | 1.4.0 |
 | bare-sidecar (embeds Bare 1.39.0) | 0.5.18 |
@@ -72,7 +72,7 @@ Automated tests and two Electron windows on a Linux local testnet; Sumeet also r
 - [x] **Real-internet test** — two Windows PCs on separate networks (one on a phone hotspot with a US VPN) connected P2P with no server; chat and video call worked
 - [x] Blitz Quiz (host-authoritative; kept from the original app)
 - [x] macOS, Linux, and Windows desktop (same Electron codebase). Holepunch/Hyperswarm/Bare run on all three, so a Windows player can join the same room as a Mac player
-- [x] `npm test` (63 tests) and an offline local-DHT flow (`npm run testnet`)
+- [x] `npm test` (72 tests) and an offline local-DHT flow (`npm run testnet`)
 
 ### What's on the way next
 
@@ -199,6 +199,8 @@ PearUp/
 ├── lib/
 │   ├── invite.mjs        # BIP39 invites, Argon2id key derivation, pearup:// links
 │   ├── auth.mjs          # room-secret proof bound to each connection
+│   ├── identity.mjs      # device identity, handshake signature, signed ban lists and key changes
+│   ├── identity-store.mjs # where the profile's identity is kept (Electron main only)
 │   ├── protocol.mjs      # schema validation + size limits for every wire message
 │   ├── room.mjs          # one room: swarm, auth, gossip, chat, signaling, games, block list
 │   ├── room-manager.mjs  # several rooms at once, one swarm each
@@ -221,7 +223,10 @@ One JSON object per line on each stream:
 | channel | type | direction | purpose |
 |---|---|---|---|
 | `auth` | `proof` | direct | first message on every connection: proves the room secret (see [Security](#security)). Nothing else is accepted before it verifies |
-| `sys` | `hello` | direct | identify on a new connection; carries the room name and member limit |
+| `sys` | `hello` | direct | identify on a new connection; carries the device identity key and its signature for this connection, the room name and member limit, and the owner key this peer knows |
+| `sys` | `bans` | gossip + on connect | the owner-signed, numbered ban list |
+| `sys` | `removed` | direct | tells a banned device why it was refused (carries the signed list) |
+| `sys` | `rotate` | gossip | owner-signed notice with the new room words (key change) |
 | `sys` | `full` | direct | a member turned you away: the room is at its limit |
 | `sys` | `roster` | gossip | presence + call participation |
 | `sys` | `leaving` | gossip | instant departure |
@@ -233,7 +238,7 @@ One JSON object per line on each stream:
 | `game` (`g: 'chess'`) | `reject` | targeted | receiver refused a move (illegal, out of turn, wrong ply, or FEN mismatch → desync) |
 | `game` (`g: 'chess'`) | `resign` | targeted | resign |
 
-Renderer ↔ worker uses the same idea (every command and event for a room carries its `room` id): commands `create`, `join`, `leave`, `invite-check`, `peer-block`, `peer-unblock`, `chat`, `call-join`, `call-leave`, `signal`, `game-start`, `game-action`, `game-end`, `chess-invite`, `chess-accept`, `chess-decline`, `chess-move`, `chess-resign`, `chess-new`, `state`; events `room-opened`, `room-meta`, `room-full`, `room-closed`, `join-error`, `security`, `blocked`, `status`, `peers`, `chat`, `call`, `signal`, `game`, `chess`, `toast`, `worker-*`.
+Renderer ↔ worker uses the same idea (every command and event for a room carries its `room` id): commands `create`, `join`, `leave`, `invite-check`, `peer-block`, `peer-unblock`, `peer-ban`, `peer-unban`, `rotate-words`, `restore`, `set-identity`, `chat`, `call-join`, `call-leave`, `signal`, `game-start`, `game-action`, `game-end`, `chess-invite`, `chess-accept`, `chess-decline`, `chess-move`, `chess-resign`, `chess-new`, `state`; events `room-opened`, `room-meta`, `room-full`, `room-closed`, `room-state`, `room-rotating`, `removed`, `bans`, `join-error`, `security`, `blocked`, `status`, `peers`, `chat`, `call`, `signal`, `game`, `chess`, `toast`, `worker-*`.
 
 A chess `move` is accepted only if it is for the current game, from the player whose turn it is, the next ply, legal, and produces the same FEN. Otherwise the receiver replies `reject`. A legal move with a different FEN flags a desync and blocks play until a rematch.
 
@@ -267,13 +272,44 @@ Every incoming message passes through `lib/protocol.mjs` before anything uses it
 - a **per-peer rate limit** (token bucket: bursts of 120, 60 messages/s sustained; large messages cost more); a peer that keeps flooding, or sends too many malformed messages, is disconnected and blocked;
 - all handlers run inside try/catch, so a bad message can't crash the worker or the UI. The worker also has last-resort handlers, and the renderer ignores a failing event handler.
 
-### Blocking a device
+### Device identity
 
-Hover a participant and press ⛔ to **remove and block** them. The block is by **public key**, enforced locally: the connection is closed, the key is refused by the swarm firewall from then on, and their messages and roster entries are ignored (including ones relayed by others). Blocked devices are listed under *Blocked on this device* with an **Unblock** button, and the list is saved with the room. Devices that are blocked automatically for flooding or oversized messages show up there too.
+Hyperswarm's connection keys change every time a room is opened, so they can't recognise a returning person. Each app profile therefore has one **long-lived device identity** (an Ed25519 key, `identity.json` in the app's data folder; encrypted with the OS keychain where available, otherwise owner-only). Every connection proves it in the handshake: the hello message carries the identity's public key plus a signature over *this connection's* Noise handshake hash, both connection keys and the sender's app id (`lib/identity.mjs`). A peer that claims someone else's identity, or skips the step, is cut off. Blocks and bans are keyed by this identity, so they survive leaving, rejoining, a new nickname and a new connection.
+
+### Two different ways to remove someone
+
+| | **⛔ Block on this device** (anyone) | **🔨 Ban from the room** (owner only) |
+|---|---|---|
+| Who it affects | only you | every member |
+| Effect | you disconnect them and ignore them; their messages never reach you, even when relayed. They can still talk to other members | they are removed for everyone and every member refuses their handshake, chat, calls and games |
+| Survives rejoin / new name | yes (by device identity), also after restarting the app (saved with the room) | yes, and it keeps working while the owner is offline (every member holds the signed list) |
+| Undo | *Blocked on this device only* list → **Unblock** | *Room owner* panel → **Unban** |
+| What the person sees | nothing special (they just can't reach you) | **Removed by owner** |
+
+### Owner bans
+
+- **The owner** is the identity that created the room. Its public key is shared with everyone in the hello message after the handshake, and each member **pins the first owner key it sees** for that room (saved with the room). Only that key can sign bans and key changes.
+- The owner bans a device from the participants list (🔨). The **ban list is signed by the owner**, numbered (a newer number replaces an older one), bound to the room, passed on from member to member, **saved with the room**, and **applied on every connection**: a banned identity's handshake is refused with a signed "removed" notice, and anything it sent is ignored. **Members only accept ban lists signed by the pinned owner**; anything else is dropped and reported. A forged "you were removed" notice is ignored too, because the signature does not check out.
+- **Unban** from the owner panel publishes a newer list without that device. The person has to rejoin with the room words.
+- Not built (yet): owner-appointed moderators. Only the owner can ban.
+
+### Kick and rotate: the only full guarantee
+
+A ban is tied to a device identity. **Someone who deletes their profile (or reinstalls) gets a new identity and is no longer banned**, and nothing without a server can stop that, because the room words are all a new device needs. The only complete way to lock a person out is to **change the room words**:
+
+- The owner presses **🔑 Kick & rotate words**. The app generates new words and sends them to everyone currently connected over the already authenticated, encrypted connections, signed by the owner. Members check the signature and the new room id, then **move to the new room automatically** (their saved entry is replaced; local blocks and the ban list come along).
+- Devices that were banned are no longer connected, so they never receive the new words. Members who were offline at that moment, or in the middle of a long network drop, don't get them either and need the new words from the owner.
+- To remove someone who came back with a new identity: ban their new identity (🔨), then rotate. That is the only way to guarantee they are out.
+
+### Limits of owner control without a server
+
+- Who the owner is comes from the first claim a member sees, then it is pinned. Someone who is first on the network and lies about it could mislead a *new* joiner; share the words only with people you trust, and treat a "device claimed to be the owner" warning as a red flag. Members who already pinned the real owner ignore the lie.
+- Bans are enforced by every member's app. A modified app can ignore them, but it cannot make *other* members accept a banned device.
+- The owner's own identity is the key to the room. If the owner deletes their profile, nobody can ban or rotate any more; create a new room.
 
 ### What this does *not* protect against
 
-- **Anyone who has the invite is a member.** A member can read the room, and (until messages are signed with lasting keys — see [What's on the way next](#whats-on-the-way-next)) could pretend to be another member in chat or chess. Blocking is local to your device and by per-launch key, so a blocked person who restarts the app gets a new key. If a room is compromised, create a new one.
+- **Anyone who has the invite is a member.** A member can read the room, and (until chat and moves are signed with the device identity too — see [What's on the way next](#whats-on-the-way-next)) could pretend to be another member in chat or chess. Blocks and bans follow the device identity, but a person who discards their identity is a stranger again; only **Kick & rotate** (above) fully locks them out. If a room is badly compromised, create a new one.
 - **Metadata.** The DHT sees that some key announced a topic from an IP address; peers in the room see each other's IP addresses (that is how P2P works). Chat, moves and calls are end-to-end encrypted.
 - **The saved invite on your disk.** `rooms.json` in the app's data folder holds your room invites. It is written owner-only and, where the OS offers it (macOS Keychain, Windows DPAPI, Linux libsecret), encrypted with Electron's `safeStorage`. Without an OS keychain it is plain text.
 
