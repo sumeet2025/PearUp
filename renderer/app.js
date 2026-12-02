@@ -29,7 +29,11 @@ const S = {
   game: null, // last game state from the worker (or null)
   myAnswerQ: -1, // qIndex we already answered
   myPick: -1, // option index we picked for that question
-  lastGameId: null
+  lastGameId: null,
+  chess: { session: null, invite: null, pending: null }, // from the worker
+  chessSel: null, // selected square
+  chessPromo: 'q',
+  gameTab: 'chess'
 }
 
 const ICE_SERVERS = [
@@ -76,7 +80,9 @@ function switchTab (tab) {
 function renderTabBadges () {
   const chatBtn = $('tab-chat')
   chatBtn.textContent = S.unreadChat > 0 ? `💬 Chat (${S.unreadChat})` : '💬 Chat'
-  const gameRunning = S.game && ['waiting', 'question', 'reveal'].includes(S.game.phase)
+  const cs = S.chess.session
+  const gameRunning = (S.game && ['waiting', 'question', 'reveal'].includes(S.game.phase)) ||
+    !!S.chess.invite || !!(cs && cs.status === 'active')
   $('game-dot').classList.toggle('hidden', !gameRunning)
 }
 
@@ -127,6 +133,7 @@ window.app.onEvent((msg) => {
     case 'peers':
       S.peers = msg.peers || []
       renderPeers()
+      renderChess()
       break
     case 'chat':
       onChat(msg)
@@ -140,6 +147,9 @@ window.app.onEvent((msg) => {
       break
     case 'game':
       onGameState(msg.state)
+      break
+    case 'chess':
+      onChessState(msg)
       break
     case 'toast':
       toast(msg.text, msg.level)
@@ -188,6 +198,9 @@ function resetLocalState () {
   S.lastGameId = null
   S.myAnswerQ = -1
   S.unreadChat = 0
+  S.chess = { session: null, invite: null, pending: null }
+  S.chessSel = null
+  renderChess()
   $('chat-log').innerHTML = ''
   renderGame()
 }
@@ -572,7 +585,7 @@ function armCountdown (endsAt, totalMs) {
 }
 
 function renderGame () {
-  const panel = $('game-panel')
+  const panel = $('quiz-panel')
   const g = S.game
   $('btn-game').disabled = !S.joined || !!(g && ['waiting', 'question', 'reveal'].includes(g.phase))
 
@@ -825,6 +838,322 @@ function nickOf (id) {
   return p ? p.nick : 'peer'
 }
 
+/* ------------------------------------------------------------------ chess */
+// The worker owns the rules (chess.js) and sends us a view with the board,
+// whose turn it is, and the legal moves for our pieces. The renderer only
+// draws it and sends { from, to, promotion } back.
+const FILES = 'abcdefgh'
+const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' }
+
+function switchGameTab (tab) {
+  S.gameTab = tab
+  $('gtab-chess').classList.toggle('tab-active', tab === 'chess')
+  $('gtab-quiz').classList.toggle('tab-active', tab === 'quiz')
+  $('chess-panel').classList.toggle('hidden', tab !== 'chess')
+  $('quiz-panel').classList.toggle('hidden', tab !== 'quiz')
+}
+
+function onChessState (msg) {
+  const prev = S.chess.session
+  S.chess = { session: msg.session || null, invite: msg.invite || null, pending: msg.pending || null }
+  const s = S.chess.session
+  if (!s || !prev || prev.gameId !== s.gameId || prev.ply !== s.ply) S.chessSel = null
+  if ((msg.invite && !(prev && S.chess.invite)) || (s && (!prev || prev.gameId !== s.gameId))) {
+    switchGameTab('chess')
+  }
+  renderTabBadges()
+  renderChess()
+}
+
+function chessButton (label, onClick, kind = 'primary') {
+  const b = document.createElement('button')
+  b.className = kind === 'primary'
+    ? 'px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-semibold transition disabled:opacity-40'
+    : 'px-4 py-2 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 transition disabled:opacity-40'
+  b.textContent = label
+  b.onclick = onClick
+  return b
+}
+
+function chessStatusText (s) {
+  const them = s.opponentNick
+  if (s.desync) return { text: '⚠️ Boards out of sync (' + s.desync.reason + '). Start a new game.', bad: true }
+  if (s.status === 'checkmate') return { text: `Checkmate — ${s.winner === s.myColor ? 'you win' : them + ' wins'}!` }
+  if (s.status === 'resigned') return { text: s.resignedBy === s.myColor ? `You resigned — ${them} wins.` : `${them} resigned — you win!` }
+  if (s.status === 'stalemate') return { text: 'Stalemate — draw.' }
+  if (s.status === 'draw') return { text: 'Draw.' }
+  const check = s.inCheck ? ' — check!' : ''
+  return { text: (s.myTurn ? 'Your move' : `${them} to move`) + check }
+}
+
+function renderChess () {
+  const panel = $('chess-panel')
+  if (!panel) return
+  panel.innerHTML = ''
+  const { session: s, invite, pending } = S.chess
+
+  if (invite) {
+    const box = document.createElement('div')
+    box.className = 'chess-banner'
+    const mine = invite.white === S.selfId ? 'white' : 'black'
+    box.innerHTML = `<span><b></b> challenges you to chess — you'd play <b>${mine}</b>.</span>`
+    box.querySelector('b').textContent = invite.nick
+    const row = document.createElement('div')
+    row.className = 'flex gap-2'
+    row.appendChild(chessButton('Accept', () => window.app.send({ cmd: 'chess-accept' })))
+    row.appendChild(chessButton('Decline', () => window.app.send({ cmd: 'chess-decline' }), 'ghost'))
+    box.appendChild(row)
+    panel.appendChild(box)
+  }
+  if (pending) {
+    const box = document.createElement('div')
+    box.className = 'chess-banner'
+    box.textContent = `Waiting for ${pending.nick} to accept…`
+    panel.appendChild(box)
+  }
+
+  if (!s) {
+    const wrap = document.createElement('div')
+    wrap.className = 'game-wrap text-center pt-8'
+    wrap.innerHTML = `
+      <div class="text-5xl mb-4">♟️</div>
+      <h2 class="text-2xl font-bold mb-2">Chess</h2>
+      <p class="text-slate-400 mb-6">Two players, no host. Both devices check every move.</p>`
+    const others = S.peers.filter((p) => !p.self)
+    if (!S.joined) {
+      wrap.appendChild(Object.assign(document.createElement('p'), { className: 'text-sm text-slate-500', textContent: 'Join a room first.' }))
+    } else if (others.length === 0) {
+      wrap.appendChild(Object.assign(document.createElement('p'), { className: 'text-sm text-slate-500', textContent: 'Waiting for someone to join the room…' }))
+    } else if (!invite) {
+      const row = document.createElement('div')
+      row.className = 'flex gap-2 justify-center items-center'
+      const sel = document.createElement('select')
+      sel.id = 'chess-opponent'
+      sel.className = 'px-3 py-2 rounded-lg bg-slate-800 border border-slate-700'
+      for (const p of others) sel.appendChild(Object.assign(document.createElement('option'), { value: p.id, textContent: p.nick }))
+      row.appendChild(sel)
+      const btn = chessButton('Challenge', () => window.app.send({ cmd: 'chess-invite', to: sel.value }))
+      btn.disabled = !!pending
+      row.appendChild(btn)
+      wrap.appendChild(row)
+    }
+    panel.appendChild(wrap)
+    return
+  }
+
+  const wrap = document.createElement('div')
+  wrap.className = 'chess-wrap'
+
+  // header
+  const head = document.createElement('div')
+  head.className = 'mb-3'
+  const players = document.createElement('div')
+  players.className = 'text-sm text-slate-400'
+  players.textContent = `⚪ ${s.whiteNick}${s.myColor === 'w' ? ' (you)' : ''}  vs  ⚫ ${s.blackNick}${s.myColor === 'b' ? ' (you)' : ''}` +
+    (s.opponentOnline ? '' : '  · opponent offline')
+  const st = chessStatusText(s)
+  const status = document.createElement('div')
+  status.className = 'text-lg font-semibold ' + (st.bad ? 'text-rose-300' : '')
+  status.textContent = st.text
+  head.appendChild(status)
+  head.appendChild(players)
+  if (s.lastRejected && !s.desync) {
+    const r = document.createElement('div')
+    r.className = 'text-xs text-amber-300 mt-1'
+    r.textContent = `Rejected a move from ${s.opponentNick}: ${s.lastRejected.reason}`
+    head.appendChild(r)
+  }
+  wrap.appendChild(head)
+
+  const body = document.createElement('div')
+  body.className = 'flex gap-4 flex-wrap items-start'
+
+  // board
+  const board = document.createElement('div')
+  board.className = 'chess-board'
+  const flip = s.myColor === 'b'
+  const targets = new Map() // square -> move
+  if (S.chessSel && s.legal[S.chessSel]) for (const m of s.legal[S.chessSel]) targets.set(m.to, m)
+  for (let ri = 0; ri < 8; ri++) {
+    for (let fi = 0; fi < 8; fi++) {
+      const r = flip ? 7 - ri : ri
+      const f = flip ? 7 - fi : fi
+      const sq = FILES[f] + (8 - r)
+      const piece = s.board[r][f]
+      const cell = document.createElement('button')
+      cell.className = 'chess-sq ' + ((r + f) % 2 === 0 ? 'light' : 'dark')
+      cell.dataset.sq = sq
+      if (s.lastMove && (s.lastMove.from === sq || s.lastMove.to === sq)) cell.classList.add('last')
+      if (S.chessSel === sq) cell.classList.add('sel')
+      if (targets.has(sq)) cell.classList.add(piece ? 'capture' : 'target')
+      if (s.inCheck && piece === s.turn + 'k') cell.classList.add('check')
+      if (piece) {
+        const span = document.createElement('span')
+        span.className = 'chess-piece ' + (piece[0] === 'w' ? 'pw' : 'pb')
+        span.textContent = GLYPH[piece[1]]
+        cell.appendChild(span)
+      }
+      if (fi === 0) cell.appendChild(Object.assign(document.createElement('i'), { className: 'coord-r', textContent: String(8 - r) }))
+      if (ri === 7) cell.appendChild(Object.assign(document.createElement('i'), { className: 'coord-f', textContent: FILES[f] }))
+      cell.onclick = () => onChessClick(sq, targets)
+      board.appendChild(cell)
+    }
+  }
+  body.appendChild(board)
+
+  // side: moves + controls
+  const side = document.createElement('div')
+  side.className = 'chess-side'
+  const promoRow = document.createElement('label')
+  promoRow.className = 'text-sm text-slate-400 flex items-center gap-2 mb-3'
+  promoRow.textContent = 'Promote to'
+  const promo = document.createElement('select')
+  promo.className = 'px-2 py-1 rounded bg-slate-800 border border-slate-700'
+  for (const [v, l] of [['q', 'Queen'], ['r', 'Rook'], ['b', 'Bishop'], ['n', 'Knight']]) {
+    promo.appendChild(Object.assign(document.createElement('option'), { value: v, textContent: l, selected: S.chessPromo === v }))
+  }
+  promo.onchange = () => { S.chessPromo = promo.value }
+  promoRow.appendChild(promo)
+  side.appendChild(promoRow)
+
+  const moves = document.createElement('ol')
+  moves.className = 'chess-moves'
+  for (let i = 0; i < s.history.length; i += 2) {
+    const li = document.createElement('li')
+    li.textContent = `${s.history[i]}${s.history[i + 1] ? '   ' + s.history[i + 1] : ''}`
+    moves.appendChild(li)
+  }
+  side.appendChild(moves)
+
+  const ctl = document.createElement('div')
+  ctl.className = 'flex gap-2 mt-3 flex-wrap'
+  const over = s.status !== 'active' || !!s.desync
+  if (s.status === 'active') ctl.appendChild(chessButton('Resign', () => { if (confirm('Resign this game?')) window.app.send({ cmd: 'chess-resign' }) }, 'ghost'))
+  const ng = chessButton(over ? 'Rematch' : 'New game', () => window.app.send({ cmd: 'chess-new' }), over ? 'primary' : 'ghost')
+  ng.disabled = !!pending || (!over && s.opponentOnline)
+  ng.title = ng.disabled && !pending ? 'Finish or resign the current game first' : ''
+  ctl.appendChild(ng)
+  side.appendChild(ctl)
+
+  body.appendChild(side)
+  wrap.appendChild(body)
+  panel.appendChild(wrap)
+}
+
+function onChessClick (sq, targets) {
+  const s = S.chess.session
+  if (!s || !s.myTurn) return
+  if (S.chessSel && targets.has(sq)) {
+    const m = targets.get(sq)
+    const needsPromo = s.legal[S.chessSel].some((x) => x.to === sq && x.promotion)
+    window.app.send({ cmd: 'chess-move', move: { from: S.chessSel, to: sq, ...(needsPromo ? { promotion: S.chessPromo } : {}) } })
+    void m
+    S.chessSel = null
+  } else if (s.legal[sq]) {
+    S.chessSel = S.chessSel === sq ? null : sq
+  } else {
+    S.chessSel = null
+  }
+  renderChess()
+}
+
+
+/* ---------------------------------------------------------------- about */
+let aboutCache = null
+
+async function loadAbout () {
+  if (aboutCache) return aboutCache
+  if (!window.app.getAbout) return null
+  aboutCache = await window.app.getAbout()
+  return aboutCache
+}
+
+async function openAbout () {
+  const a = await loadAbout()
+  if (!a) return
+  $('about-tagline').textContent = a.description
+  const ver = 'Version ' + a.version + (a.commit ? '  ·  ' + a.commit : '')
+  $('about-version').textContent = ver
+  $('about-primal').textContent = a.author.primalDisplay
+  $('about-ln').textContent = a.author.lightning
+  $('about-npub').textContent = a.author.npub
+
+  const qrs = $('about-qrs')
+  qrs.innerHTML = ''
+  for (const [key, q] of [['primal', a.qr.primal], ['zap', a.qr.zap]]) {
+    if (!q || !q.dataUrl) continue
+    const box = document.createElement('div')
+    box.className = 'about-qr' + (key === 'zap' ? ' zap' : '')
+    const img = document.createElement('img')
+    img.src = q.dataUrl
+    img.alt = q.label
+    img.width = 140
+    img.height = 140
+    const lab = document.createElement('div')
+    lab.className = 'qr-label'
+    lab.textContent = q.label
+    const cap = document.createElement('div')
+    cap.className = 'qr-cap'
+    cap.textContent = q.caption
+    box.appendChild(img)
+    box.appendChild(lab)
+    box.appendChild(cap)
+    qrs.appendChild(box)
+  }
+
+  const table = $('about-versions')
+  table.innerHTML = ''
+  const rows = [
+    ['PearUp', a.version],
+    ['Git commit', a.commit || '—'],
+    ...Object.entries(a.versions).map(([k, v]) => [k, v || '—'])
+  ]
+  for (const [k, v] of rows) {
+    const tr = document.createElement('tr')
+    const td1 = document.createElement('td')
+    td1.textContent = k
+    const td2 = document.createElement('td')
+    td2.textContent = v
+    tr.appendChild(td1)
+    tr.appendChild(td2)
+    table.appendChild(tr)
+  }
+
+  $('about-modal').classList.remove('hidden')
+}
+
+function closeAbout () {
+  $('about-modal').classList.add('hidden')
+}
+
+function wireAbout () {
+  document.querySelectorAll('[data-open-about]').forEach((b) => { b.onclick = () => openAbout() })
+  $('about-close').onclick = closeAbout
+  $('about-modal').addEventListener('click', (e) => { if (e.target === $('about-modal')) closeAbout() })
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('about-modal').classList.contains('hidden')) closeAbout()
+  })
+  document.querySelectorAll('.about-link[data-ext]').forEach((b) => {
+    b.onclick = async () => {
+      const a = await loadAbout()
+      const url = a && a.author && a.author[b.dataset.ext]
+      if (url && window.app.openExternal) window.app.openExternal(url)
+    }
+  })
+  const copy = (id, getText) => {
+    $(id).onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(getText())
+        toast('Copied.')
+      } catch {
+        toast(getText())
+      }
+    }
+  }
+  copy('about-copy-npub', () => $('about-npub').textContent)
+  copy('about-copy-ln', () => $('about-ln').textContent)
+}
+
 /* ------------------------------------------------------------------ init */
 function init () {
   $('room-input').value = randomRoomCode()
@@ -865,8 +1194,13 @@ function init () {
   $('btn-cam').onclick = toggleCam
 
   $('btn-game').onclick = () => window.app.send({ cmd: 'game-start' })
+  $('btn-chess').onclick = () => { switchTab('game'); switchGameTab('chess') }
+  $('gtab-chess').onclick = () => switchGameTab('chess')
+  $('gtab-quiz').onclick = () => switchGameTab('quiz')
+  renderChess()
 
   renderGame()
+  wireAbout()
 }
 
 init()
