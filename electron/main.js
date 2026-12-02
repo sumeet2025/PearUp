@@ -177,7 +177,10 @@ async function collectAbout () {
       hyperdht: depVersion('hyperdht'),
       'hypercore-crypto': depVersion('hypercore-crypto'),
       'chess.js': depVersion('chess.js'),
-      b4a: depVersion('b4a')
+      b4a: depVersion('b4a'),
+      '@scure/bip39': depVersion('@scure/bip39'),
+      'sodium-universal': depVersion('sodium-universal'),
+      jsqr: depVersion('jsqr')
     },
     qr: {
       primal: { label: 'Follow on Primal', caption: author.primalDisplay, dataUrl: primalQr, content: author.primalUrl },
@@ -250,6 +253,56 @@ ipcMain.handle('about', () => collectAbout())
 ipcMain.handle('open-external', (_e, url) => {
   if (typeof url === 'string' && ALLOWED_EXTERNAL.has(url)) return shell.openExternal(url)
   return false
+})
+
+// ------------------------------------------------------- saved rooms (local)
+// The list of rooms (name, invite, last used, block list) lives in userData.
+// The invite is a secret, so the file is encrypted with the OS keychain
+// (Electron safeStorage) when available, and always owner-only (0600).
+let savedRooms = null
+async function getSavedRooms () {
+  if (savedRooms) return savedRooms
+  const { createSavedRooms } = await import('../lib/saved-rooms.mjs')
+  const { safeStorage } = require('electron')
+  const MAGIC = Buffer.from('PUENC1')
+  const codec = {
+    encode (text) {
+      if (safeStorage.isEncryptionAvailable()) return Buffer.concat([MAGIC, safeStorage.encryptString(text)])
+      return Buffer.from(text, 'utf8')
+    },
+    decode (buf) {
+      if (buf.subarray(0, MAGIC.length).equals(MAGIC)) return safeStorage.decryptString(buf.subarray(MAGIC.length))
+      return buf.toString('utf8')
+    }
+  }
+  savedRooms = createSavedRooms({ file: path.join(app.getPath('userData'), 'rooms.json'), codec })
+  savedRooms.load()
+  return savedRooms
+}
+
+ipcMain.handle('rooms', async (_e, op, arg) => {
+  try {
+    const store = await getSavedRooms()
+    switch (op) {
+      case 'list': return { ok: true, ...store.list() }
+      case 'upsert': return { ok: true, ...store.upsert(arg) }
+      case 'touch': return { ok: true, ...store.touch(String(arg)) }
+      case 'forget': return { ok: true, ...store.forget(String(arg)) }
+      case 'setNick': return { ok: true, ...store.setNick(arg) }
+      case 'setOpen': return { ok: true, ...store.setOpen(String(arg.id), !!arg.open) }
+      case 'setMeta': return { ok: true, ...store.setMeta(String(arg.id), arg) }
+      case 'setBlocked': return { ok: true, ...store.setBlocked(String(arg.id), arg.list) }
+    }
+    return { ok: false, error: 'unknown op' }
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) }
+  }
+})
+
+// Invite QR codes (pearup://join/<words>). The QR is exactly as secret as the words.
+ipcMain.handle('invite-qr', async (_e, link) => {
+  if (typeof link !== 'string' || !/^pearup:\/\/join\/[a-z-]{3,200}$/.test(link)) return null
+  return QRCode.toDataURL(link, { margin: 2, width: 320, errorCorrectionLevel: 'M', color: { dark: '#0b0e14', light: '#ffffff' } })
 })
 
 // ------------------------------------------------------------------ window

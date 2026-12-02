@@ -1,0 +1,177 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import Hyperswarm from 'hyperswarm'
+import b4a from 'b4a'
+import { startTestnet, makePeer, joinedPair, newInvite } from './helpers.mjs'
+import { deriveInviteKeys } from '../lib/invite.mjs'
+import { makeProof } from '../lib/auth.mjs'
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const ID = 'aaaaaaaaaaaaaaaa'
+
+// A raw wire client: joins the room's topic without the app, optionally
+// proving the secret (a malicious *member* who holds the invite).
+async function rawClient (testnet, invite, { prove = false, secret = null } = {}) {
+  const keys = deriveInviteKeys(invite)
+  const swarm = new Hyperswarm({ bootstrap: testnet.bootstrap })
+  const state = { socket: null, closed: false, received: [], swarm }
+  swarm.on('connection', (socket) => {
+    state.socket = socket
+    socket.on('error', () => {})
+    socket.on('close', () => { state.closed = true })
+    socket.on('data', (d) => state.received.push(d.toString()))
+    if (prove) {
+      socket.write(JSON.stringify({ ch: 'auth', t: 'proof', proof: makeProof(secret || keys.secret, socket.handshakeHash, socket.publicKey) }) + '\n')
+    }
+  })
+  swarm.join(keys.topic, { client: true, server: true })
+  await swarm.flush()
+  state.send = (obj) => state.socket && !state.socket.destroyed && state.socket.write((typeof obj === 'string' ? obj : JSON.stringify(obj)) + '\n')
+  state.waitConnected = async (ms = 15000) => {
+    const t = Date.now()
+    while (!state.socket && Date.now() - t < ms) await sleep(50)
+    assert.ok(state.socket, 'raw client never connected')
+  }
+  state.destroy = () => swarm.destroy()
+  return state
+}
+
+async function withHonest (t, name = 'Ada') {
+  const testnet = await startTestnet()
+  const invite = newInvite()
+  const a = makePeer(testnet, name)
+  await a.send({ cmd: 'join', invite, nick: name })
+  t.after(async () => { await a.room.destroy(); await testnet.destroy() })
+  return { testnet, invite, a }
+}
+
+test('wrong-secret peer is rejected: never joins the roster or reads chat', { timeout: 60000 }, async (t) => {
+  const testnet = await startTestnet()
+  const invite = newInvite()
+  const a = makePeer(testnet, 'Ada')
+  const m = makePeer(testnet, 'Mallory')
+  t.after(async () => { await a.room.destroy(); await m.room.destroy(); await testnet.destroy() })
+  await a.send({ cmd: 'join', invite, nick: 'Ada' })
+  // same topic (same invite) but a different room secret
+  await m.send({ cmd: 'join', invite, nick: 'Mallory', _secretOverride: 'not the secret' })
+  const sec = await a.waitFor((e) => e.ev === 'security' && e.kind === 'wrong-secret', 20000, 'wrong-secret at Ada')
+  assert.ok(sec)
+  await a.send({ cmd: 'chat', text: 'top secret plans' })
+  await sleep(1500)
+  assert.equal(a.room.connections, 0)
+  assert.equal(m.room.connections, 0)
+  assert.ok(!m.events.some((e) => e.ev === 'chat'))
+  const lastPeers = [...a.events].reverse().find((e) => e.ev === 'peers')
+  assert.equal(lastPeers.peers.length, 1)
+})
+
+test('a peer that sends chat without proving the secret is dropped and ignored', { timeout: 60000 }, async (t) => {
+  const { testnet, invite, a } = await withHonest(t)
+  const atk = await rawClient(testnet, invite, { prove: false })
+  t.after(() => atk.destroy())
+  await atk.waitConnected()
+  atk.send({ ch: 'chat', t: 'msg', from: ID, nick: 'evil', text: 'hello from outside', ts: 1 })
+  atk.send({ ch: 'sys', t: 'hello', id: ID, nick: 'evil' })
+  await sleep(1500)
+  assert.ok(!a.events.some((e) => e.ev === 'chat'), 'chat from an unauthenticated peer must be ignored')
+  assert.ok(atk.closed, 'unauthenticated peer must be disconnected')
+  assert.ok(!atk.received.some((l) => l.includes('"t":"hello"')), 'no room info leaks before the proof')
+})
+
+test('a raw peer with a bad proof gets nothing and is disconnected', { timeout: 60000 }, async (t) => {
+  const { testnet, invite, a } = await withHonest(t)
+  const atk = await rawClient(testnet, invite, { prove: true, secret: b4a.alloc(32, 7) })
+  t.after(() => atk.destroy())
+  await atk.waitConnected()
+  await a.waitFor((e) => e.ev === 'security' && e.kind === 'wrong-secret', 10000, 'wrong-secret')
+  await sleep(500)
+  assert.ok(atk.closed)
+})
+
+test('malformed, schema-invalid and oversized messages never crash the worker', { timeout: 60000 }, async (t) => {
+  const { testnet, invite, a } = await withHonest(t)
+  const atk = await rawClient(testnet, invite, { prove: true })
+  t.after(() => atk.destroy())
+  await atk.waitConnected()
+  await sleep(800)
+  const junk = [
+    'not json at all',
+    '{"ch":"chat"',
+    '[1,2,3]',
+    'null',
+    '"string"',
+    JSON.stringify({ ch: 'chat', t: 'msg', from: ID, text: { toString: 'x' } }),
+    JSON.stringify({ ch: 'chat', t: 'msg', from: ID, text: 'x'.repeat(50000) }), // within line cap, over chat cap
+    JSON.stringify({ ch: 'sys', t: 'roster', from: ID, members: [null, 1, 'x', { id: {} }] }),
+    JSON.stringify({ ch: 'call', t: 'signal', from: ID, to: ID, data: 'zzz' }),
+    JSON.stringify({ ch: 'game', t: 'state', gameId: 'g', state: { phase: { nested: true } } }),
+    JSON.stringify({ ch: 'game', g: 'chess', t: 'move', from: ID, gameId: 'g', move: 5 }),
+    JSON.stringify({ ch: '__proto__', t: 'x', constructor: { prototype: { polluted: true } } }),
+    '{"__proto__":{"polluted":true},"ch":"chat","t":"msg","from":"aaaaaaaaaaaaaaaa","text":"x"}'
+  ]
+  for (const j of junk) atk.send(j)
+  await sleep(1000)
+  assert.equal({}.polluted, undefined, 'prototype pollution')
+  assert.ok(!a.events.some((e) => e.ev === 'chat' && e.from === ID && e.text.length > 2000))
+
+  // the room still works: a valid message from the same peer goes through
+  atk.send({ ch: 'chat', t: 'msg', from: ID, nick: 'ok', text: 'valid message', ts: 1, uid: 'u1' })
+  const got = await a.waitFor((e) => e.ev === 'chat' && e.text === 'valid message', 10000, 'valid chat after junk')
+  assert.equal(got.nick, 'ok')
+  assert.ok(a.room.joined)
+
+  // oversized line (> 64 KiB): peer is cut off and its key blocked
+  atk.send('x'.repeat(200 * 1024))
+  await a.waitFor((e) => e.ev === 'security' && e.kind === 'oversized', 10000, 'oversized detected')
+  await sleep(500)
+  assert.ok(atk.closed)
+  assert.equal(a.room.blocked.length, 1)
+  assert.ok(a.room.joined, 'worker survived')
+})
+
+test('flooding is rate-limited and the flooder is cut off', { timeout: 60000 }, async (t) => {
+  const { testnet, invite, a } = await withHonest(t)
+  const atk = await rawClient(testnet, invite, { prove: true })
+  t.after(() => atk.destroy())
+  await atk.waitConnected()
+  await sleep(800)
+  const N = 3000
+  for (let i = 0; i < N; i++) {
+    if (!atk.socket || atk.socket.destroyed) break
+    atk.send({ ch: 'chat', t: 'msg', from: ID, nick: 'flood', text: 'spam ' + i, ts: 1, uid: 'f' + i })
+  }
+  await a.waitFor((e) => e.ev === 'security' && e.kind === 'flood', 15000, 'flood detected')
+  await sleep(500)
+  const delivered = a.events.filter((e) => e.ev === 'chat' && e.nick === 'flood').length
+  assert.ok(delivered < N / 4, `rate limit let ${delivered} of ${N} messages through`)
+  assert.ok(delivered > 0)
+  assert.ok(atk.closed, 'flooder is disconnected')
+  assert.equal(a.room.blocked.length, 1)
+  assert.ok(a.room.joined)
+})
+
+test('blocking a peer by key removes them and ignores them from then on', { timeout: 60000 }, async (t) => {
+  const testnet = await startTestnet()
+  const { a, b } = await joinedPair(testnet)
+  t.after(async () => { await a.room.destroy(); await b.room.destroy(); await testnet.destroy() })
+
+  const peers = [...a.events].reverse().find((e) => e.ev === 'peers').peers
+  const gra = peers.find((p) => p.id === b.room.selfId)
+  assert.match(gra.key, /^[0-9a-f]{64}$/)
+
+  await a.send({ cmd: 'peer-block', id: gra.key })
+  const blocked = await a.waitFor((e) => e.ev === 'blocked' && e.list.length === 1, 10000, 'blocked list')
+  assert.equal(blocked.list[0].key, gra.key)
+  assert.equal(blocked.list[0].nick, 'Grace')
+  await a.waitFor((e) => e.ev === 'peers' && !e.peers.some((p) => p.id === b.room.selfId) && e.peers.length === 1, 10000, 'Grace removed')
+
+  // she can't talk to Ada any more (and her chat is not shown)
+  await b.send({ cmd: 'chat', text: 'are you there?' })
+  await sleep(2000)
+  assert.ok(!a.events.some((e) => e.ev === 'chat' && e.text === 'are you there?'))
+  assert.equal(a.room.connections, 0)
+
+  // unblock lets the key connect again
+  await a.send({ cmd: 'peer-unblock', key: gra.key })
+  await a.waitFor((e) => e.ev === 'blocked' && e.list.length === 0, 10000, 'unblocked')
+})

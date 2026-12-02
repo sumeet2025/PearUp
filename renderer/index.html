@@ -9,34 +9,80 @@
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body class="text-slate-100">
-  <!-- ============================ JOIN SCREEN ============================ -->
+  <!-- ============================ HOME / ROOMS ============================ -->
   <div id="join-screen" class="min-h-screen flex items-center justify-center p-6">
-    <div class="join-card w-full max-w-md rounded-2xl p-8 shadow-2xl">
+    <div class="join-card w-full max-w-3xl rounded-2xl p-8 shadow-2xl">
       <div class="flex items-center gap-3 mb-2">
         <div class="logo-bubble">🍐</div>
-        <h1 class="text-3xl font-bold tracking-tight">PearTalk</h1>
+        <h1 class="text-3xl font-bold tracking-tight">PearUp</h1>
+        <div class="flex-1"></div>
+        <button id="btn-back-room" type="button" class="hidden px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 text-sm">← Back to room</button>
       </div>
-      <p class="text-slate-400 mb-8">Serverless chat, calls &amp; games. No accounts, no servers — just a room code.</p>
+      <p class="text-slate-400 mb-6">Serverless chat, calls &amp; games. No accounts, no servers — just a private invite.</p>
 
       <label class="block text-sm font-medium text-slate-300 mb-1" for="nick-input">Nickname</label>
       <input id="nick-input" maxlength="32" placeholder="e.g. Ada"
-        class="w-full mb-4 px-4 py-2.5 rounded-lg bg-slate-800 border border-slate-700 focus:border-emerald-400 focus:outline-none" />
+        class="w-full mb-5 px-4 py-2.5 rounded-lg bg-slate-800 border border-slate-700 focus:border-emerald-400 focus:outline-none" />
 
-      <label class="block text-sm font-medium text-slate-300 mb-1" for="room-input">Room code</label>
-      <div class="flex gap-2 mb-6">
-        <input id="room-input" maxlength="64" placeholder="e.g. pear-7f3k or any phrase"
-          class="flex-1 px-4 py-2.5 rounded-lg bg-slate-800 border border-slate-700 focus:border-emerald-400 focus:outline-none" />
-        <button id="btn-random-room" title="Generate a random code"
-          class="px-3 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400">🎲</button>
+      <div id="saved-box" class="hidden mb-6">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Your rooms</h2>
+        <ul id="saved-rooms" class="space-y-2"></ul>
       </div>
 
-      <button id="btn-join"
-        class="w-full py-3 rounded-lg font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-900 transition">
-        Create / Join Room
-      </button>
+      <div class="grid md:grid-cols-2 gap-5">
+        <section class="home-card">
+          <h2 class="text-sm font-semibold text-slate-200 mb-3">Create a room</h2>
+          <label class="block text-xs text-slate-400 mb-1" for="create-name">Room name</label>
+          <input id="create-name" maxlength="48" placeholder="e.g. Friday chess"
+            class="w-full mb-3 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 focus:border-emerald-400 focus:outline-none" />
+          <div class="flex gap-3 mb-3">
+            <div class="flex-1">
+              <label class="block text-xs text-slate-400 mb-1" for="create-max">Max members</label>
+              <select id="create-max" class="w-full px-2 py-2 rounded-lg bg-slate-800 border border-slate-700">
+                <option value="2">2 (1-on-1 / chess)</option>
+                <option value="4">4</option>
+                <option value="8" selected>8</option>
+                <option value="16">16</option>
+                <option value="32">32</option>
+              </select>
+            </div>
+            <div class="flex-1">
+              <label class="block text-xs text-slate-400 mb-1" for="create-strength">Invite</label>
+              <select id="create-strength" class="w-full px-2 py-2 rounded-lg bg-slate-800 border border-slate-700">
+                <option value="standard" selected>6 words</option>
+                <option value="high">12 words (high security)</option>
+              </select>
+            </div>
+          </div>
+          <button id="btn-create" class="w-full py-2.5 rounded-lg font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-900 transition">Create room</button>
+          <p class="text-xs text-slate-500 mt-2">You'll get a random invite to share. The limit is enforced by the members, since there's no server.</p>
+        </section>
+
+        <section class="home-card">
+          <h2 class="text-sm font-semibold text-slate-200 mb-3">Join with an invite</h2>
+          <label class="block text-xs text-slate-400 mb-1" for="invite-input">Invite words or pearup:// link</label>
+          <textarea id="invite-input" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off"
+            placeholder="six words, like: quick already finger weekend need jewel"
+            class="w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 focus:border-emerald-400 focus:outline-none font-mono text-sm"></textarea>
+          <p id="invite-hint" class="text-xs h-4 mt-1 mb-2"></p>
+          <div class="flex gap-2 mb-2">
+            <button id="btn-join" class="flex-1 py-2.5 rounded-lg font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-900 transition">Join room</button>
+            <button id="btn-scan" type="button" class="px-3 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 text-sm" title="Scan an invite QR with the webcam">📷 Scan QR</button>
+            <button id="btn-qr-file" type="button" class="px-3 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 text-sm" title="Open a saved QR image">🖼️</button>
+            <input id="qr-file" type="file" accept="image/*" class="hidden" />
+          </div>
+          <details class="text-xs text-slate-500">
+            <summary class="cursor-pointer hover:text-slate-300">Use a short code instead (not recommended)</summary>
+            <label class="flex items-start gap-2 mt-2 text-amber-300/90">
+              <input id="allow-short" type="checkbox" class="mt-0.5" />
+              <span>Treat the text above as a short room code. Short codes are easy to guess — anyone who guesses it can try to join. Only for quick tests.</span>
+            </label>
+          </details>
+        </section>
+      </div>
+
       <p id="join-status" class="text-sm text-slate-400 mt-4 h-5"></p>
-      <p class="text-xs text-slate-500 mt-2">Anyone with the same code joins the same encrypted P2P room — 1v1 or a whole group.</p>
-      <button type="button" class="btn-about text-xs text-slate-500 hover:text-emerald-400 mt-4 underline-offset-2 hover:underline" data-open-about>About PearUp</button>
+      <button type="button" class="btn-about text-xs text-slate-500 hover:text-emerald-400 mt-2 underline-offset-2 hover:underline" data-open-about>About PearUp</button>
     </div>
   </div>
 
@@ -45,14 +91,15 @@
     <!-- header -->
     <header class="flex items-center gap-3 px-4 py-3 border-b border-slate-800 shrink-0">
       <div class="logo-bubble logo-bubble-sm">🍐</div>
-      <span class="font-bold text-lg">PearTalk</span>
-      <button id="room-chip" title="Click to copy the room code"
+      <span class="font-bold text-lg">PearUp</span>
+      <button id="room-chip" title="Show the invite (words and QR code)"
         class="ml-2 px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-sm font-mono hover:border-emerald-400 transition"></button>
       <span id="conn-status" class="text-sm text-slate-400 flex items-center gap-2">
         <span id="conn-dot" class="status-dot"></span><span id="conn-text">connecting…</span>
       </span>
       <div class="flex-1"></div>
       <span id="me-nick" class="text-sm text-slate-400"></span>
+      <button type="button" id="btn-invite" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 text-sm transition" title="Show the invite words and QR code">Invite</button>
       <button type="button" id="btn-about" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 text-sm transition" data-open-about title="About PearUp">About</button>
       <button id="btn-leave" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-rose-400 hover:text-rose-300 text-sm transition">Leave room</button>
     </header>
@@ -60,8 +107,18 @@
     <div class="flex flex-1 min-h-0">
       <!-- sidebar -->
       <aside class="w-64 shrink-0 border-r border-slate-800 flex flex-col">
+        <div class="px-4 pt-4 pb-2 flex items-center text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <span class="flex-1">Rooms</span>
+          <button id="btn-rooms" type="button" class="normal-case tracking-normal text-emerald-400 hover:text-emerald-300" title="Create, join or switch rooms">＋ add</button>
+        </div>
+        <ul id="rooms-strip" class="px-2 space-y-1 overflow-y-auto max-h-40"></ul>
+
         <div class="px-4 pt-4 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Participants</div>
         <ul id="participants" class="px-2 space-y-1 overflow-y-auto"></ul>
+        <div id="blocked-box" class="hidden px-4 pt-3 text-xs text-slate-500">
+          <div class="mb-1">Blocked on this device</div>
+          <ul id="blocked-list" class="space-y-1"></ul>
+        </div>
 
         <div class="px-4 pt-5 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Call</div>
         <div class="px-3 space-y-2">
@@ -120,6 +177,41 @@
     </div>
   </div>
 
+  <div id="invite-modal" class="about-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="invite-title">
+    <div class="about-card join-card rounded-2xl p-6 shadow-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto">
+      <div class="flex items-start gap-3 mb-3">
+        <div class="flex-1 min-w-0">
+          <h2 id="invite-title" class="text-xl font-bold tracking-tight truncate">Invite</h2>
+          <p id="invite-sub" class="text-slate-400 text-sm"></p>
+        </div>
+        <button type="button" id="invite-close" class="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 hover:border-rose-400 text-sm" aria-label="Close">✕</button>
+      </div>
+      <div id="invite-words" class="invite-grid mb-3"></div>
+      <div class="flex flex-wrap gap-2 mb-4">
+        <button type="button" id="invite-copy-words" class="ctl-btn">Copy words</button>
+        <button type="button" id="invite-copy-link" class="ctl-btn">Copy link</button>
+        <button type="button" id="invite-save-qr" class="ctl-btn">Save QR as PNG</button>
+      </div>
+      <div id="invite-qr-box" class="flex flex-col items-center mb-3">
+        <img id="invite-qr" alt="Invite QR code" width="220" height="220" class="rounded-lg bg-white" />
+        <div id="invite-link" class="text-xs text-slate-500 font-mono mt-2 break-all text-center"></div>
+      </div>
+      <p class="text-xs text-amber-300/90">Treat these words and the QR code like a password: anyone who has either one can join this room. Share them only with people you trust.</p>
+    </div>
+  </div>
+
+  <div id="scan-modal" class="about-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="scan-title">
+    <div class="about-card join-card rounded-2xl p-6 shadow-2xl w-full max-w-md">
+      <div class="flex items-center gap-3 mb-3">
+        <h2 id="scan-title" class="text-xl font-bold flex-1">Scan an invite QR</h2>
+        <button type="button" id="scan-close" class="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 hover:border-rose-400 text-sm" aria-label="Close">✕</button>
+      </div>
+      <video id="scan-video" class="w-full rounded-lg bg-black aspect-video" playsinline muted></video>
+      <canvas id="scan-canvas" class="hidden"></canvas>
+      <p id="scan-status" class="text-sm text-slate-400 mt-2 h-5">Point the camera at the QR code…</p>
+    </div>
+  </div>
+
   <div id="about-modal" class="about-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="about-title">
     <div class="about-card join-card rounded-2xl p-6 shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
       <div class="flex items-start gap-3 mb-3">
@@ -150,6 +242,7 @@
 
   <div id="toasts" class="fixed bottom-4 right-4 z-50 space-y-2 w-80"></div>
 
+  <script src="./vendor/jsQR.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

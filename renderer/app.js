@@ -12,6 +12,11 @@ const S = {
   selfId: null,
   nick: null,
   room: null,
+  active: null, // id of the room shown in the main view
+  rooms: new Map(), // id -> per-room store (see ensureRoom)
+  saved: [], // saved rooms from the local store
+  pendingActivate: null,
+  freshRooms: new Set(), // rooms added by this session's create/join
   joined: false,
   peers: [], // [{ id, nick, inCall, kind, self }]
   chat: [],
@@ -87,69 +92,280 @@ function renderTabBadges () {
 }
 
 /* -------------------------------------------------------------- join flow */
-function randomRoomCode () {
-  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789'
-  let out = ''
-  const bytes = new Uint8Array(6)
-  crypto.getRandomValues(bytes)
-  for (const b of bytes) out += alphabet[b % alphabet.length]
-  return 'pear-' + out
+/* ------------------------------------------------------------------ rooms */
+// Several rooms can be open at once. Each has its own worker-side swarm; the
+// renderer keeps a store per room and "activates" one at a time into S.*.
+function send (cmd) {
+  window.app.send({ room: S.active, ...cmd })
+}
+
+function roomTitle (R) {
+  return (R && R.name) || (R && R.id ? 'Room ' + R.id : 'Room')
+}
+
+function ensureRoom (id) {
+  let R = S.rooms.get(id)
+  if (!R) {
+    R = {
+      id, name: '', max: null, owner: false, kind: 'invite', mode: 'standard', invite: '',
+      selfId: null, joined: false, connecting: false, peerCount: 0, unread: 0,
+      peers: [], chat: [], blocked: [], call: [], game: null, chess: null
+    }
+    S.rooms.set(id, R)
+  }
+  return R
+}
+
+function activeRoom () {
+  return S.active ? S.rooms.get(S.active) : null
+}
+
+async function refreshSaved () {
+  const r = await window.app.rooms('list')
+  if (r && r.ok) {
+    S.saved = r.rooms
+    if (r.nick && !$('nick-input').value) $('nick-input').value = r.nick
+  }
+  renderSaved()
+  renderRoomsStrip()
+}
+
+function fmtAgo (ts) {
+  const d = Date.now() - ts
+  if (d < 60000) return 'just now'
+  if (d < 3600000) return Math.floor(d / 60000) + ' min ago'
+  if (d < 86400000) return Math.floor(d / 3600000) + ' h ago'
+  return new Date(ts).toLocaleDateString()
+}
+
+function nickOrWarn () {
+  const nick = $('nick-input').value.trim()
+  if (!nick) { toast('Pick a nickname first.', 'error'); $('nick-input').focus(); return null }
+  S.nick = nick
+  window.app.rooms('setNick', nick)
+  return nick
+}
+
+function setJoinStatus (text, error = false) {
+  const el = $('join-status')
+  el.textContent = text
+  el.className = 'text-sm mt-4 h-5 ' + (error ? 'text-rose-400' : 'text-slate-400')
+}
+
+function doCreate () {
+  const nick = nickOrWarn()
+  if (!nick) return
+  const name = $('create-name').value.trim() || `${nick}'s room`
+  S.pendingActivate = '*'
+  setJoinStatus('Creating the room…')
+  window.app.send({
+    cmd: 'create', nick, name,
+    max: Number($('create-max').value),
+    strength: $('create-strength').value
+  })
 }
 
 function doJoin () {
-  const nick = $('nick-input').value.trim()
-  const room = $('room-input').value.trim()
+  const nick = nickOrWarn()
+  if (!nick) return
+  const text = $('invite-input').value.trim()
+  if (!text) return setJoinStatus('Paste the invite words (or scan the QR code).', true)
+  S.pendingActivate = '*'
+  setJoinStatus('Joining…')
+  if ($('allow-short').checked) {
+    window.app.send({ cmd: 'join', nick, code: text, allowShort: true })
+  } else {
+    window.app.send({ cmd: 'join', nick, invite: text })
+  }
+}
+
+function openSaved (rec, { activate = true } = {}) {
+  const live = S.rooms.get(rec.id)
+  if (live && (live.joined || live.connecting)) return activate && activateRoom(rec.id)
+  const nick = $('nick-input').value.trim() || S.nick
   if (!nick) return toast('Pick a nickname first.', 'error')
-  if (!room) return toast('Enter (or generate) a room code.', 'error')
   S.nick = nick
-  S.room = room
-  $('join-status').textContent = 'Connecting to the swarm…'
-  window.app.send({ cmd: 'join', room, nick })
+  if (activate) S.pendingActivate = rec.id
+  setJoinStatus(`Opening ${rec.name || 'room'}…`)
+  window.app.send({
+    cmd: 'join', nick,
+    ...(rec.kind === 'short' ? { code: rec.invite, allowShort: true } : { invite: rec.invite }),
+    owner: rec.owner, name: rec.name, max: rec.max, blocked: rec.blocked
+  })
+}
+
+function forgetRoom (rec) {
+  if (!confirm(`Forget "${rec.name || rec.id}"? You'll need the invite words to join it again.`)) return
+  if (S.rooms.has(rec.id)) send({ cmd: 'leave', room: rec.id })
+  window.app.rooms('forget', rec.id).then(refreshSaved)
+}
+
+function leaveRoomNow (id) {
+  send({ cmd: 'leave', room: id })
+}
+
+function renderSaved () {
+  const ul = $('saved-rooms')
+  ul.innerHTML = ''
+  $('saved-box').classList.toggle('hidden', S.saved.length === 0)
+  for (const rec of S.saved) {
+    const R = S.rooms.get(rec.id)
+    const live = R && (R.joined || R.connecting)
+    const li = document.createElement('li')
+    li.className = 'saved-row'
+    const left = document.createElement('div')
+    left.className = 'flex-1 min-w-0'
+    const nm = document.createElement('div')
+    nm.className = 'nm truncate'
+    nm.textContent = (rec.name || 'Room ' + rec.id) + (rec.owner ? ' 👑' : '')
+    const sub = document.createElement('div')
+    sub.className = 'sub'
+    sub.textContent = (live ? 'connected' : 'last used ' + fmtAgo(rec.lastUsed)) +
+      (rec.max ? ` · up to ${rec.max}` : '') + (rec.kind === 'short' ? ' · short code' : rec.mode === 'high' ? ' · 12 words' : '')
+    left.appendChild(nm)
+    left.appendChild(sub)
+    li.appendChild(left)
+    if (R && R.unread > 0) {
+      const b = document.createElement('span')
+      b.className = 'unread-badge'
+      b.textContent = String(R.unread)
+      li.appendChild(b)
+    }
+    const open = document.createElement('button')
+    open.className = 'mini-btn'
+    open.textContent = live ? 'Switch' : 'Open'
+    open.onclick = () => openSaved(rec)
+    li.appendChild(open)
+    if (live) {
+      const lv = document.createElement('button')
+      lv.className = 'mini-btn'
+      lv.textContent = 'Leave'
+      lv.title = 'Disconnect but keep it in your list'
+      lv.onclick = () => leaveRoomNow(rec.id)
+      li.appendChild(lv)
+    }
+    const fg = document.createElement('button')
+    fg.className = 'mini-btn danger'
+    fg.textContent = 'Forget'
+    fg.onclick = () => forgetRoom(rec)
+    li.appendChild(fg)
+    ul.appendChild(li)
+  }
+}
+
+function renderRoomsStrip () {
+  const ul = $('rooms-strip')
+  ul.innerHTML = ''
+  let total = 0
+  for (const R of S.rooms.values()) {
+    if (!R.joined && !R.connecting) continue
+    total += R.unread
+    const li = document.createElement('li')
+    const b = document.createElement('button')
+    b.className = 'room-pill' + (R.id === S.active ? ' active' : '')
+    const dot = document.createElement('span')
+    dot.className = 'status-dot ' + (R.joined ? 'on' : 'busy')
+    const nm = document.createElement('span')
+    nm.className = 'truncate'
+    nm.textContent = roomTitle(R)
+    b.appendChild(dot)
+    b.appendChild(nm)
+    if (R.unread > 0) {
+      const u = document.createElement('span')
+      u.className = 'unread-badge'
+      u.textContent = String(R.unread)
+      b.appendChild(u)
+    }
+    b.onclick = () => activateRoom(R.id)
+    li.appendChild(b)
+    ul.appendChild(li)
+  }
+  document.title = total > 0 ? `(${total}) PearUp` : 'PearUp — P2P chat, calls & games'
 }
 
 function showMain () {
   $('join-screen').classList.add('hidden')
   $('main-screen').classList.remove('hidden')
-  $('room-chip').textContent = '🔑 ' + S.room
-  $('me-nick').textContent = '@' + S.nick
 }
 
-function showJoin () {
+function showHome () {
   $('main-screen').classList.add('hidden')
   $('join-screen').classList.remove('hidden')
-  $('join-status').textContent = ''
+  $('btn-back-room').classList.toggle('hidden', !S.active)
+  renderSaved()
+  setJoinStatus('')
+}
+
+function updateHeader () {
+  const R = activeRoom()
+  if (!R) return
+  $('room-chip').textContent = '🔑 ' + roomTitle(R)
+  $('me-nick').textContent = '@' + (S.nick || '')
+  const n = R.peerCount + 1
+  $('conn-text').textContent = R.joined
+    ? `online · ${R.peerCount} peer${R.peerCount === 1 ? '' : 's'}${R.max ? ` · ${n}/${R.max}` : ''}`
+    : R.connecting ? 'connecting…' : 'offline'
+  $('conn-dot').className = 'status-dot ' + (R.joined ? 'on' : R.connecting ? 'busy' : '')
+}
+
+// Make `id` the room shown in the main view.
+function activateRoom (id) {
+  const R = S.rooms.get(id)
+  if (!R) return
+  if (S.active !== id) {
+    if (S.call.inCall) {
+      hangUp({})
+      toast('Call ended because you switched rooms.')
+    }
+    resetLocalState()
+    S.active = id
+    S.selfId = R.selfId
+    S.joined = R.joined
+    S.peers = R.peers
+    R.chat.forEach((m) => { S.chat.push(m); appendChat(m) })
+    scrollChat()
+    S.call.participants = R.call
+    renderPeers()
+    onCallParticipants()
+    if (R.game) onGameState(R.game)
+    if (R.chess) onChessState(R.chess)
+    else renderChess()
+    renderBlocked()
+    send({ cmd: 'state', room: id })
+  }
+  R.unread = 0
+  window.app.rooms('touch', id).then(refreshSaved)
+  showMain()
+  updateHeader()
+  renderRoomsStrip()
 }
 
 /* --------------------------------------------------------- worker events */
+// Events for one room carry `room`. Cache them per room; apply them to the
+// view only when that room is the active one.
 window.app.onEvent((msg) => {
+  try {
+    route(msg)
+  } catch (err) {
+    console.error('event handler failed', msg && msg.ev, err)
+  }
+})
+
+function route (msg) {
+  if (msg.room) return onRoomEvent(ensureRoom(msg.room), msg)
   switch (msg.ev) {
     case 'worker-ready':
-      S.selfId = msg.selfId
-      window.app.send({ cmd: 'state' })
+      send({ cmd: 'state' })
+      autoReopen()
       break
-    case 'status':
-      onStatus(msg)
+    case 'invite-check':
+      onInviteCheck(msg)
       break
-    case 'peers':
-      S.peers = msg.peers || []
-      renderPeers()
-      renderChess()
-      break
-    case 'chat':
-      onChat(msg)
-      break
-    case 'call':
-      S.call.participants = msg.participants || []
-      onCallParticipants()
-      break
-    case 'signal':
-      onSignal(msg.from, msg.data).catch((err) => toast('Call error: ' + err.message, 'error'))
-      break
-    case 'game':
-      onGameState(msg.state)
-      break
-    case 'chess':
-      onChessState(msg)
+    case 'join-error':
+      S.pendingActivate = null
+      setJoinStatus(msg.error, true)
+      $('invite-hint').textContent = msg.error
+      $('invite-hint').className = 'text-xs h-4 mt-1 mb-2 text-rose-400'
       break
     case 'toast':
       toast(msg.text, msg.level)
@@ -167,27 +383,157 @@ window.app.onEvent((msg) => {
       toast('P2P worker stopped. Restart the app to reconnect.', 'error')
       break
   }
-})
+}
 
-function onStatus (msg) {
-  S.joined = !!msg.joined
-  if (msg.selfId) S.selfId = msg.selfId
-  const dot = $('conn-dot')
-  if (msg.joined) {
-    if ($('main-screen').classList.contains('hidden')) showMain()
-    dot.className = 'status-dot on'
-    $('conn-text').textContent = `online · ${msg.peerCount} peer${msg.peerCount === 1 ? '' : 's'}`
-  } else if (msg.connecting) {
-    dot.className = 'status-dot busy'
-    $('conn-text').textContent = 'connecting…'
-    $('join-status').textContent = 'Connecting to the swarm…'
-  } else {
-    dot.className = 'status-dot'
-    $('conn-text').textContent = 'offline'
-    if (!$('join-screen').classList.contains('hidden')) $('join-status').textContent = ''
-    resetLocalState()
-    showJoin()
+function onRoomEvent (R, msg) {
+  const isActive = R.id === S.active
+  switch (msg.ev) {
+    case 'room-opened': {
+      Object.assign(R, { name: msg.name || R.name, max: msg.max || R.max, owner: !!msg.owner, kind: msg.kind, mode: msg.mode, invite: msg.invite })
+      saveOpened(R)
+      const want = S.pendingActivate
+      if (want === '*' || want === R.id || !S.active) {
+        S.pendingActivate = null
+        activateRoom(R.id)
+      }
+      renderRoomsStrip()
+      break
+    }
+    case 'status':
+      R.joined = !!msg.joined
+      R.connecting = !!msg.connecting
+      R.peerCount = msg.peerCount || 0
+      if (msg.selfId) R.selfId = msg.selfId
+      if (msg.name) R.name = msg.name
+      if (msg.max) R.max = msg.max
+      if (isActive) { S.joined = R.joined; S.selfId = R.selfId; updateHeader() }
+      renderRoomsStrip()
+      break
+    case 'room-meta':
+      if (msg.name) R.name = msg.name
+      if (msg.max) R.max = msg.max
+      if (R.invite) window.app.rooms('setMeta', { id: R.id, name: R.name, max: R.max }).then(refreshSaved)
+      if (isActive) updateHeader()
+      renderRoomsStrip()
+      break
+    case 'peers':
+      R.peers = msg.peers || []
+      if (isActive) { S.peers = R.peers; renderPeers(); renderChess() }
+      break
+    case 'chat':
+      R.chat.push(msg)
+      if (R.chat.length > 500) R.chat.shift()
+      if (isActive) onChat(msg)
+      else if (!msg.self) { R.unread++; renderRoomsStrip(); renderSaved() }
+      break
+    case 'call':
+      R.call = msg.participants || []
+      if (isActive) { S.call.participants = R.call; onCallParticipants() }
+      break
+    case 'signal':
+      if (isActive) onSignal(msg.from, msg.data).catch((err) => toast('Call error: ' + err.message, 'error'))
+      break
+    case 'game':
+      R.game = msg.state
+      if (isActive) onGameState(msg.state)
+      break
+    case 'chess':
+      R.chess = msg
+      if (isActive) onChessState(msg)
+      break
+    case 'blocked':
+      R.blocked = msg.list || []
+      if (R.invite) window.app.rooms('setBlocked', { id: R.id, list: R.blocked })
+      if (isActive) renderBlocked()
+      break
+    case 'security':
+      toast(securityText(msg, R), 'error')
+      break
+    case 'room-full': {
+      const wasFresh = S.freshRooms.has(R.id)
+      toast(`"${msg.name || roomTitle(R)}" is full (limit ${msg.max}). Ask the owner to raise it or free a spot.`, 'error')
+      setJoinStatus(`"${msg.name || 'That room'}" is full (limit ${msg.max}).`, true)
+      if (wasFresh) window.app.rooms('forget', R.id).then(refreshSaved)
+      S.pendingActivate = null
+      break
+    }
+    case 'room-closed':
+      closedRoom(R, msg)
+      break
+    case 'toast':
+      if (isActive || msg.level === 'error') toast(msg.text, msg.level)
+      break
   }
+}
+
+function securityText (msg, R) {
+  const who = msg.nick ? msg.nick : msg.peer ? 'device ' + msg.peer : 'a device'
+  const t = {
+    'wrong-secret': 'A device without the room secret tried to connect and was refused.',
+    unauthenticated: 'A device skipped the secret check and was refused.',
+    'auth-timeout': 'A device never completed the secret check and was dropped.',
+    oversized: `${who} sent an oversized message and was blocked.`,
+    flood: `${who} was flooding the room and was blocked.`,
+    malformed: `${who} sent malformed messages and was blocked.`,
+    'handler-error': 'A bad message was ignored.'
+  }
+  return `${roomTitle(R)}: ${t[msg.kind] || 'A suspicious message was blocked.'}`
+}
+
+async function saveOpened (R) {
+  if (!R.invite) return
+  const known = S.saved.find((r) => r.id === R.id)
+  if (!known) S.freshRooms.add(R.id)
+  await window.app.rooms('upsert', {
+    id: R.id, name: R.name, invite: R.invite, kind: R.kind, mode: R.mode,
+    max: R.max, owner: R.owner, open: true, lastUsed: Date.now()
+  })
+  await window.app.rooms('setOpen', { id: R.id, open: true })
+  refreshSaved()
+}
+
+function closedRoom (R, msg) {
+  const wasActive = R.id === S.active
+  R.joined = false
+  R.connecting = false
+  S.rooms.delete(R.id)
+  if (msg.reason !== 'shutdown') window.app.rooms('setOpen', { id: R.id, open: false }).then(refreshSaved)
+  if (msg.reason === 'left') toast(`Left ${roomTitle(R)}. It stays in your list.`)
+  if (wasActive) {
+    hangUp({ silent: true })
+    S.active = null
+    resetLocalState()
+    const next = [...S.rooms.values()].find((x) => x.joined || x.connecting)
+    if (next) activateRoom(next.id)
+    else showHome()
+  }
+  renderRoomsStrip()
+  renderSaved()
+}
+
+// Re-open the rooms that were open when the app last closed.
+async function autoReopen () {
+  await refreshSaved()
+  const nick = $('nick-input').value.trim()
+  if (!nick) return
+  S.nick = nick
+  const open = S.saved.filter((r) => r.open)
+  open.forEach((rec, i) => openSaved(rec, { activate: i === 0 }))
+}
+
+let inviteCheckSeq = 0
+function onInviteCheck (m) {
+  if (m.seq !== inviteCheckSeq) return
+  const el = $('invite-hint')
+  const cls = (c) => { el.className = 'text-xs h-4 mt-1 mb-2 ' + c }
+  if ($('allow-short').checked) { el.textContent = 'Short code mode — easy to guess.'; return cls('text-amber-300') }
+  if (m.state === 'ok') { el.textContent = `✓ Valid ${m.words}-word invite`; cls('text-emerald-400') } else if (m.state === 'error') { el.textContent = m.error; cls('text-rose-400') } else { el.textContent = ''; cls('text-slate-500') }
+}
+
+function onInviteInput () {
+  const text = $('invite-input').value
+  const seq = ++inviteCheckSeq
+  send({ cmd: 'invite-check', text, seq })
 }
 
 function resetLocalState () {
@@ -200,9 +546,184 @@ function resetLocalState () {
   S.unreadChat = 0
   S.chess = { session: null, invite: null, pending: null }
   S.chessSel = null
+  S.call.participants = []
+  renderPeers()
   renderChess()
   $('chat-log').innerHTML = ''
   renderGame()
+}
+
+/* ------------------------------------------------------------ invite modal */
+async function openInvite () {
+  const R = activeRoom()
+  if (!R || !R.invite) return
+  $('invite-title').textContent = 'Invite to ' + roomTitle(R)
+  const grid = $('invite-words')
+  grid.innerHTML = ''
+  if (R.kind === 'short') {
+    $('invite-sub').textContent = 'Short code room — easy to guess. Create a new room for a private invite.'
+    const d = document.createElement('div')
+    d.className = 'invite-word'
+    d.style.gridColumn = '1 / -1'
+    d.textContent = R.invite
+    grid.appendChild(d)
+    $('invite-qr-box').classList.add('hidden')
+    $('invite-save-qr').classList.add('hidden')
+    $('invite-copy-link').classList.add('hidden')
+  } else {
+    const words = R.invite.split(' ')
+    $('invite-sub').textContent = `${words.length} words · ${words.length === 12 ? 128 : 66} bits of randomness`
+    grid.className = 'invite-grid mb-3' + (words.length === 12 ? ' words12' : '')
+    words.forEach((w, i) => {
+      const d = document.createElement('div')
+      d.className = 'invite-word'
+      const n = document.createElement('span')
+      n.className = 'n'
+      n.textContent = String(i + 1)
+      const t = document.createElement('span')
+      t.textContent = w
+      d.appendChild(n)
+      d.appendChild(t)
+      grid.appendChild(d)
+    })
+    $('invite-copy-link').classList.remove('hidden')
+    $('invite-save-qr').classList.remove('hidden')
+    const link = 'pearup://join/' + words.join('-')
+    $('invite-link').textContent = link
+    const qr = await window.app.inviteQr(link)
+    $('invite-qr-box').classList.toggle('hidden', !qr)
+    if (qr) $('invite-qr').src = qr
+  }
+  $('invite-modal').classList.remove('hidden')
+}
+
+function closeInvite () {
+  $('invite-modal').classList.add('hidden')
+  $('invite-qr').removeAttribute('src')
+}
+
+async function copyText (text, okMsg) {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast(okMsg)
+  } catch {
+    toast('Copy failed — select the words and copy them manually.', 'error')
+  }
+}
+
+function saveQrPng () {
+  const R = activeRoom()
+  const src = $('invite-qr').src
+  if (!R || !src) return
+  const a = document.createElement('a')
+  a.href = src
+  a.download = 'pearup-invite-' + (R.id || 'room') + '.png'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  toast('QR saved as PNG. Anyone with that image can join — keep it private.')
+}
+
+/* ------------------------------------------------------------- QR scanning */
+let scanStream = null
+let scanRaf = 0
+
+function decodeQr (imageData) {
+  if (typeof jsQR !== 'function') return null
+  const r = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'attemptBoth' })
+  return r && r.data ? r.data : null
+}
+
+function applyScanned (text) {
+  $('invite-input').value = String(text).slice(0, 600)
+  $('allow-short').checked = false
+  onInviteInput()
+  toast('Invite scanned.')
+}
+
+async function openScan () {
+  $('scan-modal').classList.remove('hidden')
+  $('scan-status').textContent = 'Starting the camera…'
+  try {
+    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+  } catch (err) {
+    $('scan-status').textContent = 'Camera unavailable: ' + err.message + ' — try “open a QR image” instead.'
+    return
+  }
+  const video = $('scan-video')
+  video.srcObject = scanStream
+  await video.play().catch(() => {})
+  $('scan-status').textContent = 'Point the camera at the QR code…'
+  const canvas = $('scan-canvas')
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  const tick = () => {
+    if (!scanStream) return
+    if (video.readyState >= 2 && video.videoWidth) {
+      canvas.width = video.videoWidth
+      canvas.height = video.videoHeight
+      ctx.drawImage(video, 0, 0)
+      const text = decodeQr(ctx.getImageData(0, 0, canvas.width, canvas.height))
+      if (text && /^pearup:/i.test(text)) {
+        closeScan()
+        applyScanned(text)
+        return
+      }
+      if (text) $('scan-status').textContent = 'That QR code is not a PearUp invite.'
+    }
+    scanRaf = requestAnimationFrame(tick)
+  }
+  scanRaf = requestAnimationFrame(tick)
+}
+
+function closeScan () {
+  cancelAnimationFrame(scanRaf)
+  if (scanStream) scanStream.getTracks().forEach((t) => t.stop())
+  scanStream = null
+  $('scan-video').srcObject = null
+  $('scan-modal').classList.add('hidden')
+}
+
+async function scanFile (file) {
+  if (!file) return
+  try {
+    const bmp = await createImageBitmap(file)
+    const c = document.createElement('canvas')
+    // downscale very large photos; QR decoding doesn't need > 1600 px
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height))
+    c.width = Math.round(bmp.width * scale)
+    c.height = Math.round(bmp.height * scale)
+    const ctx = c.getContext('2d', { willReadFrequently: true })
+    ctx.drawImage(bmp, 0, 0, c.width, c.height)
+    const text = decodeQr(ctx.getImageData(0, 0, c.width, c.height))
+    if (text && /^pearup:/i.test(text)) applyScanned(text)
+    else toast(text ? 'That QR code is not a PearUp invite.' : 'No QR code found in that image.', 'error')
+  } catch (err) {
+    toast('Could not read that image: ' + err.message, 'error')
+  }
+}
+
+/* ----------------------------------------------------------------- blocking */
+function renderBlocked () {
+  const R = activeRoom()
+  const list = (R && R.blocked) || []
+  $('blocked-box').classList.toggle('hidden', list.length === 0)
+  const ul = $('blocked-list')
+  ul.innerHTML = ''
+  for (const b of list) {
+    const li = document.createElement('li')
+    li.className = 'flex items-center gap-2'
+    const nm = document.createElement('span')
+    nm.className = 'truncate flex-1'
+    nm.textContent = `${b.nick} · ${b.key.slice(0, 8)}`
+    nm.title = b.reason === 'user' ? 'Blocked by you' : 'Blocked automatically: ' + b.reason
+    const un = document.createElement('button')
+    un.className = 'mini-btn'
+    un.textContent = 'Unblock'
+    un.onclick = () => send({ cmd: 'peer-unblock', key: b.key })
+    li.appendChild(nm)
+    li.appendChild(un)
+    ul.appendChild(li)
+  }
 }
 
 /* ------------------------------------------------------------------ peers */
@@ -245,6 +766,18 @@ function renderPeers () {
       badges.appendChild(b)
     }
     li.appendChild(badges)
+    if (!p.self && p.key) {
+      const blk = document.createElement('button')
+      blk.className = 'block-btn mini-btn danger'
+      blk.textContent = '⛔'
+      blk.title = 'Remove and block this device (' + p.key.slice(0, 8) + ')'
+      blk.onclick = () => {
+        if (confirm(`Block ${p.nick} (${p.key.slice(0, 8)}) on this device? They are disconnected, and this device ignores them from now on.`)) {
+          send({ cmd: 'peer-block', id: p.key })
+        }
+      }
+      li.appendChild(blk)
+    }
     ul.appendChild(li)
   }
 }
@@ -312,7 +845,7 @@ async function startCall (kind) {
   S.call.camOff = false
   S.call.localStream = stream
   addTile('local', S.nick + ' (you)', stream, true)
-  window.app.send({ cmd: 'call-join', kind })
+  send({ cmd: 'call-join', kind })
   renderCallUI()
   reconcilePcs()
 }
@@ -329,7 +862,7 @@ function hangUp (opts = {}) {
   S.call.muted = false
   S.call.camOff = false
   removeTile('local')
-  if (!opts.silent) window.app.send({ cmd: 'call-leave' })
+  if (!opts.silent) send({ cmd: 'call-leave' })
   renderCallUI()
 }
 
@@ -390,7 +923,7 @@ function createPc (peerId) {
 
   pc.onicecandidate = (e) => {
     if (e.candidate) {
-      window.app.send({ cmd: 'signal', to: peerId, data: { kind: 'ice', candidate: e.candidate.toJSON() } })
+      send({ cmd: 'signal', to: peerId, data: { kind: 'ice', candidate: e.candidate.toJSON() } })
     }
   }
   pc.ontrack = (e) => {
@@ -406,7 +939,7 @@ function createPc (peerId) {
 async function makeOffer (peerId) {
   const entry = createPc(peerId)
   await entry.pc.setLocalDescription()
-  window.app.send({ cmd: 'signal', to: peerId, data: { kind: 'offer', sdp: entry.pc.localDescription.sdp } })
+  send({ cmd: 'signal', to: peerId, data: { kind: 'offer', sdp: entry.pc.localDescription.sdp } })
 }
 
 async function onSignal (from, data) {
@@ -423,7 +956,7 @@ async function onSignal (from, data) {
     await entry.pc.setRemoteDescription({ type: 'offer', sdp: data.sdp })
     await flushIce(entry)
     await entry.pc.setLocalDescription()
-    window.app.send({ cmd: 'signal', to: from, data: { kind: 'answer', sdp: entry.pc.localDescription.sdp } })
+    send({ cmd: 'signal', to: from, data: { kind: 'answer', sdp: entry.pc.localDescription.sdp } })
   } else if (data.kind === 'answer') {
     if (!entry) return
     await entry.pc.setRemoteDescription({ type: 'answer', sdp: data.sdp })
@@ -558,7 +1091,7 @@ function sendAnswer (index) {
   if (S.myAnswerQ === S.game.qIndex) return
   S.myAnswerQ = S.game.qIndex
   S.myPick = index
-  window.app.send({ cmd: 'game-action', action: { kind: 'answer', index } })
+  send({ cmd: 'game-action', action: { kind: 'answer', index } })
   renderGame()
 }
 
@@ -602,7 +1135,7 @@ function renderGame () {
     btn.className = 'px-6 py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-semibold transition disabled:opacity-40'
     btn.textContent = 'Start a game'
     btn.disabled = !S.joined
-    btn.onclick = () => window.app.send({ cmd: 'game-start' })
+    btn.onclick = () => send({ cmd: 'game-start' })
     wrap.appendChild(btn)
     if (!S.joined) {
       const p = document.createElement('p')
@@ -681,11 +1214,11 @@ function renderGame () {
   wrap.appendChild(footer)
 
   if (isHost() && g.phase === 'question') {
-    const skip = mkBtn('Skip question ⏭', () => window.app.send({ cmd: 'game-action', action: { kind: 'next' } }))
+    const skip = mkBtn('Skip question ⏭', () => send({ cmd: 'game-action', action: { kind: 'next' } }))
     footer.appendChild(skip)
   }
   if (isHost() && ['question', 'reveal'].includes(g.phase)) {
-    const end = mkBtn('End game', () => window.app.send({ cmd: 'game-end' }), true)
+    const end = mkBtn('End game', () => send({ cmd: 'game-end' }), true)
     footer.appendChild(end)
   }
   const back = mkBtn('Back to chat', () => switchTab('chat'))
@@ -804,7 +1337,7 @@ function renderFinal (card, g) {
     const again = document.createElement('button')
     again.className = 'mt-5 w-full py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-semibold transition'
     again.textContent = 'Play again'
-    again.onclick = () => window.app.send({ cmd: 'game-start' })
+    again.onclick = () => send({ cmd: 'game-start' })
     card.appendChild(again)
   }
 }
@@ -820,7 +1353,7 @@ function renderAborted (card, g) {
     const again = document.createElement('button')
     again.className = 'mt-4 px-5 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-semibold transition'
     again.textContent = 'Start a new game'
-    again.onclick = () => window.app.send({ cmd: 'game-start' })
+    again.onclick = () => send({ cmd: 'game-start' })
     card.appendChild(again)
   }
 }
@@ -900,8 +1433,8 @@ function renderChess () {
     box.querySelector('b').textContent = invite.nick
     const row = document.createElement('div')
     row.className = 'flex gap-2'
-    row.appendChild(chessButton('Accept', () => window.app.send({ cmd: 'chess-accept' })))
-    row.appendChild(chessButton('Decline', () => window.app.send({ cmd: 'chess-decline' }), 'ghost'))
+    row.appendChild(chessButton('Accept', () => send({ cmd: 'chess-accept' })))
+    row.appendChild(chessButton('Decline', () => send({ cmd: 'chess-decline' }), 'ghost'))
     box.appendChild(row)
     panel.appendChild(box)
   }
@@ -932,7 +1465,7 @@ function renderChess () {
       sel.className = 'px-3 py-2 rounded-lg bg-slate-800 border border-slate-700'
       for (const p of others) sel.appendChild(Object.assign(document.createElement('option'), { value: p.id, textContent: p.nick }))
       row.appendChild(sel)
-      const btn = chessButton('Challenge', () => window.app.send({ cmd: 'chess-invite', to: sel.value }))
+      const btn = chessButton('Challenge', () => send({ cmd: 'chess-invite', to: sel.value }))
       btn.disabled = !!pending
       row.appendChild(btn)
       wrap.appendChild(row)
@@ -1028,8 +1561,8 @@ function renderChess () {
   const ctl = document.createElement('div')
   ctl.className = 'flex gap-2 mt-3 flex-wrap'
   const over = s.status !== 'active' || !!s.desync
-  if (s.status === 'active') ctl.appendChild(chessButton('Resign', () => { if (confirm('Resign this game?')) window.app.send({ cmd: 'chess-resign' }) }, 'ghost'))
-  const ng = chessButton(over ? 'Rematch' : 'New game', () => window.app.send({ cmd: 'chess-new' }), over ? 'primary' : 'ghost')
+  if (s.status === 'active') ctl.appendChild(chessButton('Resign', () => { if (confirm('Resign this game?')) send({ cmd: 'chess-resign' }) }, 'ghost'))
+  const ng = chessButton(over ? 'Rematch' : 'New game', () => send({ cmd: 'chess-new' }), over ? 'primary' : 'ghost')
   ng.disabled = !!pending || (!over && s.opponentOnline)
   ng.title = ng.disabled && !pending ? 'Finish or resign the current game first' : ''
   ctl.appendChild(ng)
@@ -1046,7 +1579,7 @@ function onChessClick (sq, targets) {
   if (S.chessSel && targets.has(sq)) {
     const m = targets.get(sq)
     const needsPromo = s.legal[S.chessSel].some((x) => x.to === sq && x.promotion)
-    window.app.send({ cmd: 'chess-move', move: { from: S.chessSel, to: sq, ...(needsPromo ? { promotion: S.chessPromo } : {}) } })
+    send({ cmd: 'chess-move', move: { from: S.chessSel, to: sq, ...(needsPromo ? { promotion: S.chessPromo } : {}) } })
     void m
     S.chessSel = null
   } else if (s.legal[sq]) {
@@ -1156,25 +1689,35 @@ function wireAbout () {
 
 /* ------------------------------------------------------------------ init */
 function init () {
-  $('room-input').value = randomRoomCode()
-  $('btn-random-room').onclick = () => { $('room-input').value = randomRoomCode() }
+  $('btn-create').onclick = doCreate
   $('btn-join').onclick = doJoin
-  $('room-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') doJoin() })
-  $('nick-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') doJoin() })
+  $('invite-input').addEventListener('input', onInviteInput)
+  $('invite-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doJoin() } })
+  $('allow-short').onchange = onInviteInput
+  $('create-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') doCreate() })
+  $('nick-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') doCreate() })
+  $('btn-scan').onclick = openScan
+  $('scan-close').onclick = closeScan
+  $('btn-qr-file').onclick = () => $('qr-file').click()
+  $('qr-file').onchange = (e) => { scanFile(e.target.files[0]); e.target.value = '' }
+  $('btn-rooms').onclick = showHome
+  $('btn-back-room').onclick = () => { if (S.active) activateRoom(S.active) }
+  $('btn-leave').onclick = () => { if (S.active) leaveRoomNow(S.active) }
 
-  $('btn-leave').onclick = () => {
-    hangUp({ silent: true })
-    window.app.send({ cmd: 'leave' })
-  }
+  $('room-chip').onclick = openInvite
+  $('btn-invite').onclick = openInvite
+  $('invite-close').onclick = closeInvite
+  $('invite-modal').addEventListener('click', (e) => { if (e.target === $('invite-modal')) closeInvite() })
+  $('invite-copy-words').onclick = () => { const R = activeRoom(); if (R) copyText(R.invite, 'Invite words copied.') }
+  $('invite-copy-link').onclick = () => { const R = activeRoom(); if (R) copyText('pearup://join/' + R.invite.split(' ').join('-'), 'Invite link copied.') }
+  $('invite-save-qr').onclick = saveQrPng
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return
+    closeInvite()
+    if (scanStream) closeScan()
+  })
 
-  $('room-chip').onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(S.room)
-      toast('Room code copied — share it with friends.')
-    } catch {
-      toast('Room code: ' + S.room)
-    }
-  }
+  refreshSaved()
 
   $('tab-chat').onclick = () => switchTab('chat')
   $('tab-game').onclick = () => switchTab('game')
@@ -1184,7 +1727,7 @@ function init () {
     const text = $('chat-input').value.trim()
     if (!text) return
     $('chat-input').value = ''
-    window.app.send({ cmd: 'chat', text })
+    send({ cmd: 'chat', text })
   })
 
   $('btn-video').onclick = () => startCall('video')
@@ -1193,7 +1736,7 @@ function init () {
   $('btn-mute').onclick = toggleMute
   $('btn-cam').onclick = toggleCam
 
-  $('btn-game').onclick = () => window.app.send({ cmd: 'game-start' })
+  $('btn-game').onclick = () => send({ cmd: 'game-start' })
   $('btn-chess').onclick = () => { switchTab('game'); switchGameTab('chess') }
   $('gtab-chess').onclick = () => switchGameTab('chess')
   $('gtab-quiz').onclick = () => switchGameTab('quiz')

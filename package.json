@@ -1,8 +1,8 @@
 {
   "name": "peartalk",
   "productName": "PearTalk",
-  "version": "0.2.0",
-  "description": "P2P rooms with chat, calls and games — no server. Pear Runtime + Electron + Hyperswarm.",
+  "version": "0.3.0",
+  "description": "P2P rooms with chat, calls and games — no server. Private word invites, Pear Runtime + Electron + Hyperswarm.",
   "license": "Apache-2.0",
   "author": "Sumeet (https://github.com/sumeet2025)",
   "main": "electron/main.js",
@@ -17,12 +17,15 @@
     "testnet": "node scripts/testnet.mjs"
   },
   "dependencies": {
+    "@scure/bip39": "^2.4.0",
     "b4a": "^1.6.6",
     "chess.js": "^1.4.0",
     "hypercore-crypto": "^3.4.0",
     "hyperswarm": "^4.17.0",
+    "jsqr": "^1.4.0",
     "pear-runtime": "^1.3.1",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "sodium-universal": "^5.0.1"
   },
   "devDependencies": {
     "electron": "^37.2.0",

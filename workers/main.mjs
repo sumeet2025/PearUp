@@ -9,7 +9,7 @@
  * a private/local HyperDHT instead of the public bootstrap nodes (dev/test).
  */
 
-import { createRoom } from '../lib/room.mjs'
+import { createRoomManager } from '../lib/room-manager.mjs'
 
 const ipc = Bare.IPC
 const storagePath = Bare.argv[2] || null // reserved (future Corestore persistence)
@@ -33,7 +33,7 @@ function toastError (prefix, err) {
   emit('toast', { text: prefix + (err && err.message || err), level: 'error' })
 }
 
-const room = createRoom({ emit, swarmOptions })
+const room = createRoomManager({ emit, swarmOptions })
 
 let ibuf = ''
 ipc.on('data', (chunk) => {
@@ -77,4 +77,4 @@ ipc.on('error', shutdown)
 Bare.on('unhandledRejection', (err) => toastError('Unexpected error: ', err))
 Bare.on('uncaughtException', (err) => toastError('Unexpected error: ', err))
 
-emit('worker-ready', { selfId: room.selfId, storage: storagePath })
+emit('worker-ready', { storage: storagePath })

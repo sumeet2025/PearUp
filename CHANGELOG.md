@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 — 2 Dec 2026
+
+Room security and rooms (`rooms-security` branch).
+
+- **Private invites.** Creating a room generates 6 random BIP39 words (66 bits), or 12 words (128 bits, with the BIP39 checksum) for high security. They are shown in a numbered grid with copy buttons, as a `pearup://join/…` link, and as a QR code that can be saved as a PNG. Joining takes the words (any case; spaces, hyphens or commas), the link, a webcam **Scan QR**, or a QR image file. Typos get a clear error with the nearest word.
+- **Slow key derivation.** The topic and the room secret are derived from the words with Argon2id (≈ 0.5 s, 256 MiB) and distinct hash namespaces, so offline guessing against the public topic is expensive.
+- **Mutual proof of the room secret** on every connection (keyed MAC over the Noise handshake hash and the sender's public key). Nothing else is accepted before it verifies; failures are dropped.
+- **Hardened message handling.** Strict schema validation for every message, a 64 KiB line cap, per-peer rate limiting, automatic disconnect and block for oversized, flooding or malformed peers, and guarded handlers so bad input can't crash the worker or the UI.
+- **Block a device** by public key (local), with an unblock list that is saved per room.
+- **Room names, member limits, several rooms.** The creator names the room and sets a member limit (cooperatively enforced; joiners see "room full"). Several rooms stay connected at once with unread counts; a saved-rooms list (name, last used) with Leave and Forget; rooms that were open reopen at start. The list is stored in the app data folder, encrypted with the OS keychain where available.
+- Short human codes are only allowed when explicitly chosen, with a warning.
+- Tests: 53 (invites, KDF, schema, auth, wrong secret, malformed and oversized messages, flooding, blocking, name and limit, room full, multiple rooms, saved rooms).
+- README: Security and Rooms sections, with the entropy of each invite type and the limits of the design.
+
 ## 0.2.0 — 2 Dec 2026
 
 The first working milestone on the `p2p-chess` branch.
