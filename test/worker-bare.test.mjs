@@ -72,4 +72,15 @@ test('two Bare workers join a room and chat over a local DHT', { timeout: 90000 
   await a.waitFor((e) => e.ev === 'toast' && /room code/i.test(e.text), 5000, 'error toast')
   a.send({ cmd: 'chat', text: 'still alive' })
   await b.waitFor((e) => e.ev === 'chat' && e.text === 'still alive', 15000, 'second chat')
+
+  // chess.js runs inside Bare: challenge, accept, one move each way
+  a.send({ cmd: 'chess-invite', to: readyB.selfId, color: 'w' })
+  await b.waitFor((e) => e.ev === 'chess' && e.invite, 15000, 'chess invite')
+  b.send({ cmd: 'chess-accept' })
+  await a.waitFor((e) => e.ev === 'chess' && e.session && e.session.myTurn, 15000, 'chess start')
+  a.send({ cmd: 'chess-move', move: { from: 'e2', to: 'e4' } })
+  await b.waitFor((e) => e.ev === 'chess' && e.session && e.session.ply === 1 && e.session.myTurn, 15000, 'move at B')
+  b.send({ cmd: 'chess-move', move: { from: 'c7', to: 'c5' } })
+  const done = await a.waitFor((e) => e.ev === 'chess' && e.session && e.session.ply === 2, 15000, 'reply at A')
+  assert.deepEqual(done.session.history, ['e4', 'c5'])
 })
