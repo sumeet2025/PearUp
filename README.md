@@ -22,20 +22,21 @@ This is the `p2p-chess` branch. Rooms and two-player chess work; see [Status](#s
 
 ### What works today
 
-Tested with automated tests and two Electron windows on a Linux local testnet, and by Sumeet on a **Windows** PC (`npm start` + `npm run start:2`).
+Automated tests and two Electron windows on a Linux local testnet; Sumeet also ran it on one Windows PC (`npm start` + `npm run start:2`) and on **two Windows PCs** — same WiFi, and over the internet (phone hotspot + US VPN). See [Manual test log (2 Dec 2026)](#manual-test-log-2-dec-2026).
 
 - [x] Create / join a room by code (no crash)
 - [x] Two peers discover each other and exchange chat
 - [x] Two-player chess in the Games tab (challenge, accept, resign, rematch)
 - [x] Both peers independently validate every chess move (chess.js); illegal and out-of-turn moves are rejected
-- [x] Audio/video call UI (WebRTC; signaling over the swarm). Same-machine video can fail if one camera can't be shared — use audio, or two machines
+- [x] Audio/video calls between two machines (WebRTC; signaling over the swarm), including during a chess match. Same-machine video can fail if one camera can't be shared — use audio, or two machines
+- [x] **Real-internet test** — two Windows PCs on separate networks (one on a phone hotspot with a US VPN) connected P2P with no server; chat and video call worked
 - [x] Blitz Quiz (host-authoritative; kept from the original app)
 - [x] macOS, Linux, and Windows desktop (same Electron codebase). Holepunch/Hyperswarm/Bare run on all three, so a Windows player can join the same room as a Mac player
 - [x] `npm test` (21 tests) and an offline local-DHT flow (`npm run testnet`)
 
 ### What's on the way next
 
-- [ ] **Real-internet test** — two machines, ideally on different networks, over the public Hyperswarm DHT. Local and same-PC tests pass; hole punching on strict NATs is unproven, and there is no relay fallback yet
+- [ ] **Reliable delivery and fast reconnect** — ack and resend for chat and moves, and reconnect within seconds when the network changes. Today there is no queue: a mid-session VPN disconnect lost one chat message, and the connection took about 2 minutes to heal on its own
 - [ ] **Signed moves and persistent keys** — today a chess message names its sender with a self-chosen, per-launch id (accepted only over the direct connection to that peer). Signing with a lasting keypair is next, and cards/poker will need it too
 - [ ] **Resume a game** after a restart or disconnect
 - [ ] **Rejoin reliability** — after a hard quit, rejoining the *same* room code has once failed to connect within ~20 s, while a new code connected immediately (likely a stale DHT announce)
@@ -49,6 +50,18 @@ Tested with automated tests and two Electron windows on a Linux local testnet, a
 - [ ] **Cashu / Lightning** for chips
 - [ ] Persistent chat and identity (Corestore at `pear.storage`)
 - [ ] Packaged desktop builds (Electron Forge or Pear stage/provision)
+
+
+## Manual test log (2 Dec 2026)
+
+All of these were run by Sumeet on Windows PCs, on the `p2p-chess` branch.
+
+- **Two Windows PCs on the same WiFi.** Room join, chat, and chess all worked.
+- **Video and audio call** between those two PCs worked well, and a **chess match ran during the call**.
+- One terminal printed `stun_port.cc … Binding request timed out`. That is a harmless Chromium WebRTC STUN probe on one network interface. Chat and chess go over Hyperswarm, not STUN, so they are unaffected. A same-WiFi call can still connect directly.
+- **One PC on a US VPN, still on the same WiFi.** The session and video call worked. This may have connected over the LAN and skipped the VPN, so it is not a conclusive internet test.
+- **VPN switched off mid-session.** One chat message was lost. After about 2 minutes the connection healed by itself, and later messages arrived. Cause: no ack/resend queue, and slow detection of a dead connection after a network change. Fix is on the [What's on the way next](#whats-on-the-way-next) list (reliable delivery + fast reconnect).
+- **Separate networks** — one PC on a phone hotspot with a US VPN. The two connected P2P with no server; chat and video call worked. Video quality was a bit low at about 21 Mbps, which is expected on a hotspot plus a VPN hop.
 
 ## Prerequisites
 
@@ -101,7 +114,7 @@ On some systems (notably Windows) two local windows can't share one webcam. Use 
 
 ### Two machines
 
-Install as above on each computer, share the room code. Machines need internet access (Hyperswarm DHT + UDP hole punching). On the same LAN, discovery is usually almost instant. Connection success depends on the networks, not the OS — some strict routers or corporate firewalls can still block hole punching.
+Install as above on each computer, share the room code. Machines need internet access (Hyperswarm DHT + UDP hole punching). On the same LAN, discovery is usually almost instant. This has been tested on two Windows PCs on the same WiFi and on separate networks (phone hotspot + US VPN); see the [manual test log](#manual-test-log-2-dec-2026). Some strict routers or corporate firewalls can still block hole punching, and there is no relay fallback yet.
 
 ### Offline / no public DHT (local testnet)
 
@@ -191,7 +204,8 @@ The `upgrade` link in `package.json` is still a placeholder so `pear-runtime` ca
 
 ## Known limitations
 
-- **No TURN / no relay.** Chat and games use Hyperswarm hole punching. Calls also need a WebRTC ICE path (STUN is configured; there is no TURN server). Restrictive symmetric NATs can fail a call, and in the worst case can also fail peer discovery, with no fallback yet.
+- **No ack/resend and slow reconnect after a network change.** A mid-session VPN disconnect lost one chat message; the connection took about 2 minutes to heal. See [What's on the way next](#whats-on-the-way-next).
+- **No TURN / no relay.** Chat and games use Hyperswarm hole punching. Calls also need a WebRTC ICE path (STUN is configured; there is no TURN server). Restrictive symmetric NATs can still fail a call or, in the worst case, peer discovery, with no fallback yet. A `Binding request timed out` STUN log on one interface is usually harmless and does not affect chat or chess.
 - **Chess sender identity is not cryptographically bound** (see [What's on the way next](#whats-on-the-way-next)).
 - **No resume** after restart; a desync is detected but not auto-repaired — use rematch.
 - Chat history is in-memory for the session.
