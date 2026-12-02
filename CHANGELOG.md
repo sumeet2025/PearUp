@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1 — 2 Dec 2026
+
+Fixes from the first two-PC retest of 0.3.0.
+
+- **Participants and peer count stayed empty while chat still arrived.** Members are now tracked from their live, verified connection: a connection can no longer end up missing from the table (a reconnecting device replaces its old link instead of orphaning it; a connection that is turned away never removes someone else's; any greeted connection that is still talking re-registers itself). A newcomer who has not been admitted yet no longer enforces the member limit on other people.
+- **Connection loss is visible.** A peer whose connection drops without a goodbye (lost internet, hotspot gone) is listed as "offline · reconnecting…" for 90 s instead of vanishing or lingering as online; the header says "N reconnecting…"; a silent connection is declared dead after 30 s. They are back automatically when the link returns.
+- **Member limit counts online members only.** A device that left or dropped frees its slot, and the same device reconnecting never counts twice.
+- **Chess** shows "opponent disconnected — waiting for them to reconnect…" instead of "Waiting for someone to join", moves are refused while the opponent is away (so the boards cannot drift apart), and the challenge list only offers online players.
+- **Camera stayed in use after scanning a QR code** (Windows allows only one user of the camera), so the next video call failed with "Could not start video source". The scanner now lives in `renderer/scanner.js` and stops every camera track when a code is found, on Cancel/✕/Esc, on errors, and when it is closed while the camera is still starting. Starting a call also releases the scanner first and retries once if the camera is momentarily busy.
+- **"Room is full" is shown once.** The duplicate toast and the stray "X left" / "lost connection" notices for a rejected join are gone.
+- Tests: 63 (new: leave and rejoin with a new nickname, same device reconnecting, silent drop with chess, turned-away joiner, scanner camera release).
+
 ## 0.3.0 — 2 Dec 2026
 
 Room security and rooms (`rooms-security` branch).

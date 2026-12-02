@@ -34,13 +34,13 @@ The in-app **About** dialog (button on the join screen and in the main header, a
 
 ## Versions
 
-This branch is **0.3.0**. See [CHANGELOG.md](CHANGELOG.md).
+This branch is **0.3.1**. See [CHANGELOG.md](CHANGELOG.md).
 
 Installed versions from `package-lock.json`:
 
 | Package | Version |
 |---|---|
-| PearUp | 0.3.0 |
+| PearUp | 0.3.1 |
 | electron | 37.10.3 |
 | pear-runtime | 1.4.0 |
 | bare-sidecar (embeds Bare 1.39.0) | 0.5.18 |
@@ -72,7 +72,7 @@ Automated tests and two Electron windows on a Linux local testnet; Sumeet also r
 - [x] **Real-internet test** — two Windows PCs on separate networks (one on a phone hotspot with a US VPN) connected P2P with no server; chat and video call worked
 - [x] Blitz Quiz (host-authoritative; kept from the original app)
 - [x] macOS, Linux, and Windows desktop (same Electron codebase). Holepunch/Hyperswarm/Bare run on all three, so a Windows player can join the same room as a Mac player
-- [x] `npm test` (53 tests) and an offline local-DHT flow (`npm run testnet`)
+- [x] `npm test` (63 tests) and an offline local-DHT flow (`npm run testnet`)
 
 ### What's on the way next
 
@@ -283,6 +283,10 @@ Hover a participant and press ⛔ to **remove and block** them. The block is by 
 - **Member limit.** The creator sets the maximum number of members (default 8; 2 for a 1-on-1 or chess-only room). Existing members refuse a handshake beyond the limit and tell the joiner "room full", which the joiner sees in the app. **This is enforced cooperatively by the members already in the room — there is no server to count.** A modified client can ignore it, two people joining at the same instant can both slip in, and a returning member who restarted may briefly be counted twice until their old entry times out (~15 s). The invite is what actually keeps people out; the limit is a convenience.
 - **Several rooms at once.** Each room runs its own swarm (its own key), so rooms are isolated. The sidebar lists your open rooms with unread counts; the **Rooms** screen lists everything you've saved (name, last used). **Leave** disconnects but keeps the room in your list; **Forget** removes it and its invite. Rooms that were open when you quit are re-opened at the next start. One call at a time: switching rooms ends a call in progress.
 - The name and the limit are shared settings that members accept from each other; anyone holding the invite could in principle spoof them.
+
+### Connection loss
+
+A member whose connection drops without saying goodbye (lost internet, a phone hotspot that went away) stays in the participants list as **offline · reconnecting…** for 90 seconds and comes back by itself when the link returns. Offline members are not counted as online peers and do not use up a slot of the member limit; the same device reconnecting is never counted twice. In chess the board shows that the opponent disconnected, and moves wait until they are back.
 
 ## What was fixed
 

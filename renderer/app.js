@@ -108,7 +108,7 @@ function ensureRoom (id) {
   if (!R) {
     R = {
       id, name: '', max: null, owner: false, kind: 'invite', mode: 'standard', invite: '',
-      selfId: null, joined: false, connecting: false, peerCount: 0, unread: 0,
+      selfId: null, joined: false, connecting: false, peerCount: 0, offlineCount: 0, unread: 0,
       peers: [], chat: [], blocked: [], call: [], game: null, chess: null
     }
     S.rooms.set(id, R)
@@ -303,9 +303,11 @@ function updateHeader () {
   $('me-nick').textContent = '@' + (S.nick || '')
   const n = R.peerCount + 1
   $('conn-text').textContent = R.joined
-    ? `online · ${R.peerCount} peer${R.peerCount === 1 ? '' : 's'}${R.max ? ` · ${n}/${R.max}` : ''}`
+    ? `online · ${R.peerCount} peer${R.peerCount === 1 ? '' : 's'}${R.max ? ` · ${n}/${R.max}` : ''}` +
+      (R.offlineCount ? ` · ${R.offlineCount} reconnecting…` : '')
     : R.connecting ? 'connecting…' : 'offline'
-  $('conn-dot').className = 'status-dot ' + (R.joined ? 'on' : R.connecting ? 'busy' : '')
+  const waiting = R.joined && R.offlineCount > 0 && R.peerCount === 0
+  $('conn-dot').className = 'status-dot ' + (waiting ? 'busy' : R.joined ? 'on' : R.connecting ? 'busy' : '')
 }
 
 // Make `id` the room shown in the main view.
@@ -403,6 +405,7 @@ function onRoomEvent (R, msg) {
       R.joined = !!msg.joined
       R.connecting = !!msg.connecting
       R.peerCount = msg.peerCount || 0
+      R.offlineCount = msg.offlineCount || 0
       if (msg.selfId) R.selfId = msg.selfId
       if (msg.name) R.name = msg.name
       if (msg.max) R.max = msg.max
@@ -625,8 +628,7 @@ function saveQrPng () {
 }
 
 /* ------------------------------------------------------------- QR scanning */
-let scanStream = null
-let scanRaf = 0
+let scanner = null // see scanner.js: owns the camera stream and always releases it
 
 function decodeQr (imageData) {
   if (typeof jsQR !== 'function') return null
@@ -641,45 +643,40 @@ function applyScanned (text) {
   toast('Invite scanned.')
 }
 
-async function openScan () {
-  $('scan-modal').classList.remove('hidden')
-  $('scan-status').textContent = 'Starting the camera…'
-  try {
-    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
-  } catch (err) {
-    $('scan-status').textContent = 'Camera unavailable: ' + err.message + ' — try “open a QR image” instead.'
-    return
-  }
+function getScanner () {
+  if (scanner) return scanner
   const video = $('scan-video')
-  video.srcObject = scanStream
-  await video.play().catch(() => {})
-  $('scan-status').textContent = 'Point the camera at the QR code…'
   const canvas = $('scan-canvas')
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  const tick = () => {
-    if (!scanStream) return
-    if (video.readyState >= 2 && video.videoWidth) {
+  scanner = window.PearScanner.createScanner({
+    getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c),
+    video,
+    requestFrame: (fn) => requestAnimationFrame(fn),
+    cancelFrame: (id) => cancelAnimationFrame(id),
+    readFrame: () => {
+      if (!(video.readyState >= 2 && video.videoWidth)) return null
       canvas.width = video.videoWidth
       canvas.height = video.videoHeight
       ctx.drawImage(video, 0, 0)
-      const text = decodeQr(ctx.getImageData(0, 0, canvas.width, canvas.height))
-      if (text && /^pearup:/i.test(text)) {
-        closeScan()
-        applyScanned(text)
-        return
-      }
-      if (text) $('scan-status').textContent = 'That QR code is not a PearUp invite.'
+      return decodeQr(ctx.getImageData(0, 0, canvas.width, canvas.height))
+    },
+    onStatus: (t) => { $('scan-status').textContent = t },
+    onFound: (text) => {
+      $('scan-modal').classList.add('hidden')
+      applyScanned(text)
     }
-    scanRaf = requestAnimationFrame(tick)
-  }
-  scanRaf = requestAnimationFrame(tick)
+  })
+  return scanner
+}
+
+async function openScan () {
+  $('scan-modal').classList.remove('hidden')
+  $('scan-status').textContent = 'Starting the camera…'
+  await getScanner().start()
 }
 
 function closeScan () {
-  cancelAnimationFrame(scanRaf)
-  if (scanStream) scanStream.getTracks().forEach((t) => t.stop())
-  scanStream = null
-  $('scan-video').srcObject = null
+  if (scanner) scanner.stop() // stops every camera track, even if it was still starting
   $('scan-modal').classList.add('hidden')
 }
 
@@ -733,7 +730,8 @@ function renderPeers () {
   const callIds = new Set(S.call.participants.map((p) => p.id))
   for (const p of S.peers) {
     const li = document.createElement('li')
-    li.className = 'peer-row'
+    const offline = p.online === false
+    li.className = 'peer-row' + (offline ? ' peer-offline' : '')
 
     const av = document.createElement('div')
     av.className = 'peer-avatar'
@@ -751,6 +749,12 @@ function renderPeers () {
       const b = document.createElement('span')
       b.className = 'badge'
       b.textContent = 'you'
+      badges.appendChild(b)
+    }
+    if (offline) {
+      const b = document.createElement('span')
+      b.className = 'badge badge-offline'
+      b.textContent = 'offline · reconnecting…'
       badges.appendChild(b)
     }
     if (S.game && S.game.host === p.id && ['waiting', 'question', 'reveal', 'final'].includes(S.game.phase)) {
@@ -830,14 +834,25 @@ function sysLine (text) {
 async function startCall (kind) {
   if (S.call.inCall) return
   if (!S.joined) return toast('Join a room first.', 'error')
+  if (scanner) scanner.stop() // never hold the camera for the QR scanner while calling
   let stream
+  const constraints = {
+    audio: { echoCancellation: true, noiseSuppression: true },
+    video: kind === 'video' ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false
+  }
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true },
-      video: kind === 'video' ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false
-    })
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(constraints)
+    } catch (err) {
+      if (!err || err.name !== 'NotReadableError') throw err
+      // the camera may still be being released by another window/app: retry once
+      await new Promise((r) => setTimeout(r, 800))
+      stream = await navigator.mediaDevices.getUserMedia(constraints)
+    }
   } catch (err) {
-    return toast('Camera/microphone unavailable: ' + err.message, 'error')
+    const busy = err && err.name === 'NotReadableError'
+    return toast('Camera/microphone unavailable: ' + (err && err.message) +
+      (busy ? ' — another app or window may be using the camera. Close it and try again.' : ''), 'error')
   }
   S.call.inCall = true
   S.call.kind = kind
@@ -1415,6 +1430,7 @@ function chessStatusText (s) {
   if (s.status === 'resigned') return { text: s.resignedBy === s.myColor ? `You resigned — ${them} wins.` : `${them} resigned — you win!` }
   if (s.status === 'stalemate') return { text: 'Stalemate — draw.' }
   if (s.status === 'draw') return { text: 'Draw.' }
+  if (s.status === 'active' && !s.opponentOnline) return { text: `⚠️ ${them} disconnected — waiting for them to reconnect…`, bad: true }
   const check = s.inCheck ? ' — check!' : ''
   return { text: (s.myTurn ? 'Your move' : `${them} to move`) + check }
 }
@@ -1452,9 +1468,12 @@ function renderChess () {
       <div class="text-5xl mb-4">♟️</div>
       <h2 class="text-2xl font-bold mb-2">Chess</h2>
       <p class="text-slate-400 mb-6">Two players, no host. Both devices check every move.</p>`
-    const others = S.peers.filter((p) => !p.self)
+    const others = S.peers.filter((p) => !p.self && p.online !== false)
+    const away = S.peers.filter((p) => !p.self && p.online === false)
     if (!S.joined) {
       wrap.appendChild(Object.assign(document.createElement('p'), { className: 'text-sm text-slate-500', textContent: 'Join a room first.' }))
+    } else if (others.length === 0 && away.length) {
+      wrap.appendChild(Object.assign(document.createElement('p'), { className: 'text-sm text-amber-300', textContent: `${away.map((p) => p.nick).join(', ')} disconnected — waiting for them to reconnect…` }))
     } else if (others.length === 0) {
       wrap.appendChild(Object.assign(document.createElement('p'), { className: 'text-sm text-slate-500', textContent: 'Waiting for someone to join the room…' }))
     } else if (!invite) {
@@ -1714,7 +1733,7 @@ function init () {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
     closeInvite()
-    if (scanStream) closeScan()
+    closeScan()
   })
 
   refreshSaved()
