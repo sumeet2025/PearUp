@@ -13,6 +13,7 @@
  *   --storage <dir>   isolate all app/pear state into <dir> (run several
  *                     instances on one machine, each with its own identity)
  *   --updates         opt into P2P OTA updates (disabled by default in dev)
+ *   --bootstrap <h:p> use a private/local HyperDHT bootstrap (dev/testing)
  */
 
 const { app, BrowserWindow, ipcMain, session } = require('electron')
@@ -35,6 +36,10 @@ if (customStorage) {
 }
 
 const updatesEnabled = argv.includes('--updates')
+
+// --bootstrap host:port[,host:port]  use a private HyperDHT (e.g. `npm run testnet`)
+// instead of the public bootstrap nodes. Handy for offline/same-machine testing.
+const bootstrap = flagValue('--bootstrap') || ''
 
 // ------------------------------------------------------------------ globals
 let pear = null
@@ -59,7 +64,7 @@ function startWorker () {
   // pear.run() executes the entry in the embedded Bare runtime and returns
   // a duplex stream connected to the worker's Bare.IPC. The application
   // storage path is passed as the first argument (Bare.argv[2]).
-  worker = pear.run(entry, [pear.storage])
+  worker = pear.run(entry, [pear.storage, bootstrap])
 
   let buf = ''
   worker.on('data', (chunk) => {
