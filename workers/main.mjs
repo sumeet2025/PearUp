@@ -17,12 +17,12 @@
 import Hyperswarm from 'hyperswarm'
 import b4a from 'b4a'
 import crypto from 'hypercore-crypto'
+import { roomTopic } from '../lib/topic.mjs'
 
 const ipc = Bare.IPC
 const storagePath = Bare.argv[2] || null // reserved (future Corestore persistence)
 
 // ------------------------------------------------------------- constants
-const TOPIC_NS = 'peartalk/v1/room/'
 const ROSTER_INTERVAL = 5000 // heartbeat period for roster gossip
 const ROSTER_TTL = 15000 // a roster report is fresh for this long
 const TOMBSTONE_TTL = 60000
@@ -73,11 +73,14 @@ ipc.on('data', (chunk) => {
     } catch {
       continue
     }
-    try {
-      onCommand(cmd)
-    } catch (err) {
-      emit('toast', { text: 'Internal error: ' + (err && err.message || err), level: 'error' })
-    }
+    // onCommand may return a promise (join/leave are async): catch both
+    // sync throws and rejections so a failure is shown in the UI instead of
+    // aborting the Bare worker with an unhandled rejection.
+    Promise.resolve()
+      .then(() => onCommand(cmd))
+      .catch((err) => {
+        emit('toast', { text: 'Error: ' + (err && err.message || err), level: 'error' })
+      })
   }
 })
 
@@ -127,8 +130,16 @@ async function joinRoom (cmd) {
   connecting = true
   pushStatus()
 
-  topic = crypto.discoveryKey(b4a.from(TOPIC_NS + room.toLowerCase()))
-  discovery = swarm.join(topic, { server: true, client: true })
+  try {
+    topic = roomTopic(room)
+    discovery = swarm.join(topic, { server: true, client: true })
+  } catch (err) {
+    connecting = false
+    topic = null
+    discovery = null
+    pushStatus()
+    throw err
+  }
   try {
     // don't hang forever when the DHT is unreachable — announces keep
     // retrying in the background, so join the room regardless
@@ -867,9 +878,9 @@ function onCommand (cmd) {
   if (!cmd || typeof cmd !== 'object') return
   switch (cmd.cmd) {
     case 'join':
-      return void joinRoom(cmd)
+      return joinRoom(cmd)
     case 'leave':
-      return void leaveRoom()
+      return leaveRoom()
     case 'chat':
       return sendChat(cmd.text)
     case 'call-join':
@@ -894,4 +905,9 @@ function onCommand (cmd) {
 }
 
 // ------------------------------------------------------------------ boot
+// Last-resort safety net: report instead of letting Bare abort the worker.
+if (typeof Bare !== 'undefined' && typeof Bare.on === 'function') {
+  Bare.on('unhandledRejection', (err) => toast('Unexpected error: ' + (err && err.message || err), 'error'))
+  Bare.on('uncaughtException', (err) => toast('Unexpected error: ' + (err && err.message || err), 'error'))
+}
 emit('worker-ready', { selfId, storage: storagePath })
