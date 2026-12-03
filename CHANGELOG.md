@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.4 — 3 Dec 2026
+
+Stops two app windows from sharing one profile (the "Access is denied" cache errors and the "temporary identity" toast).
+
+- **One window per profile.** PearUp now takes a single-instance lock on the profile folder (`userData`, or `--storage`). A second `npm start` (or a second launch of the installed app) focuses the window that is already open and shows: "PearUp is already running with this profile. To run another copy, use npm run start:2 (or start:3, start:4)." `npm run start:2` / `start:3` / `start:4` still work, because each uses its own folder and therefore its own lock. This was not caused by an office network; it happened because `npm start 2` used to start a second window on the same folder.
+- **`npm start 2` just works.** A bare digit 1–9 (what `npm start 2` passes through to Electron) is treated as `--storage ./.instances/2`.
+- **Clearer identity-load message.** If the saved device identity cannot be read, the toast now explains that this window is using a temporary identity (so blocks and bans may not stick) and how to start a second copy properly.
+- Tests for the CLI shorthand, the already-running wording, and the identity-fallback toast.
+
 ## 0.3.3 — 3 Dec 2026
 
 **Downloadable releases.** Windows, Linux and Mac installers are built by GitHub Actions and published on the repository's Releases page, so people can try PearUp without Node or git.

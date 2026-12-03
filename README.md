@@ -34,13 +34,13 @@ The in-app **About** dialog (button on the join screen and in the main header, a
 
 ## Versions
 
-This branch is **0.3.3**. See [CHANGELOG.md](CHANGELOG.md).
+This branch is **0.3.4**. See [CHANGELOG.md](CHANGELOG.md).
 
 Installed versions from `package-lock.json`:
 
 | Package | Version |
 |---|---|
-| PearUp | 0.3.3 |
+| PearUp | 0.3.4 |
 | electron | 45.6.0 |
 | pear-runtime | 1.4.0 |
 | bare-sidecar (embeds Bare 1.39.0) | 0.5.18 |
@@ -218,13 +218,21 @@ If Windows Firewall asks about Electron or Node, **allow it on private networks*
 
 ### Two players on one computer
 
-Each window needs its own storage (its own identity). In a second terminal / PowerShell window, from the same `PearUp` folder:
+Each window needs its own storage folder (its own identity and Chromium cache). In a second terminal / PowerShell window, from the same `PearUp` folder, run either of:
 
 ```bash
 npm run start:2
 ```
 
-(`npm run start:3` / `start:4` for more instances.)
+or the shorthand:
+
+```bash
+npm start 2
+```
+
+(`npm run start:3` / `npm start 3`, and 4, for more windows.)
+
+Do not start a second window with a plain `npm start` while the first is still open: both would share the default profile. PearUp now refuses that — it focuses the window that is already open and tells you to use `start:2`. (On Windows that shared-profile case used to print `Unable to move the cache: Access is denied` and `Gpu Cache Creation failed`, and one window would get a temporary identity, so it could look like a duplicate "Owner" in the participants list. An office network is not the cause.)
 
 1. In window A, pick a nickname and a room name, click **Create room**. The room's **Invite** button shows the 6 words and a QR code.
 2. In window B, pick a nickname, paste the **same words** (or the `pearup://` link, or use **Scan QR**), click **Join room**. Within a few seconds both sidebars should list two participants.
@@ -243,7 +251,7 @@ Useful when you are offline, or to isolate tests from the public DHT:
 ```bash
 npm run testnet                                   # terminal 1 — prints 127.0.0.1:49736
 npm start -- --bootstrap 127.0.0.1:49736          # terminal 2
-npm run start:2 -- --bootstrap 127.0.0.1:49736    # terminal 3
+npm start 2 -- --bootstrap 127.0.0.1:49736        # terminal 3  (or npm run start:2)
 ```
 
 On Windows PowerShell the same commands work. Leave `npm run testnet` running while the app windows are open.
