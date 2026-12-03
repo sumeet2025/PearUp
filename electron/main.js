@@ -274,13 +274,20 @@ let savedRooms = null
 function makeCodec () {
   const { safeStorage } = require('electron')
   const MAGIC = Buffer.from('PUENC1')
+  // Electron 45 deprecates the synchronous OSCrypt methods and 46 removes them.
+  // The async APIs use the same key store; existing PUENC1 files still decrypt.
   return {
-    encode (text) {
-      if (safeStorage.isEncryptionAvailable()) return Buffer.concat([MAGIC, safeStorage.encryptString(text)])
+    async encode (text) {
+      if (await safeStorage.isAsyncEncryptionAvailable()) {
+        return Buffer.concat([MAGIC, await safeStorage.encryptStringAsync(text)])
+      }
       return Buffer.from(text, 'utf8')
     },
-    decode (buf) {
-      if (buf.subarray(0, MAGIC.length).equals(MAGIC)) return safeStorage.decryptString(buf.subarray(MAGIC.length))
+    async decode (buf) {
+      if (buf.subarray(0, MAGIC.length).equals(MAGIC)) {
+        const { result } = await safeStorage.decryptStringAsync(buf.subarray(MAGIC.length))
+        return result
+      }
       return buf.toString('utf8')
     }
   }
@@ -290,7 +297,7 @@ async function getSavedRooms () {
   const { createSavedRooms } = await import('../lib/saved-rooms.mjs')
   const codec = makeCodec()
   savedRooms = createSavedRooms({ file: path.join(app.getPath('userData'), 'rooms.json'), codec })
-  savedRooms.load()
+  await savedRooms.load()
   return savedRooms
 }
 
@@ -299,14 +306,14 @@ ipcMain.handle('rooms', async (_e, op, arg) => {
     const store = await getSavedRooms()
     switch (op) {
       case 'list': return { ok: true, ...store.list() }
-      case 'upsert': return { ok: true, ...store.upsert(arg) }
-      case 'touch': return { ok: true, ...store.touch(String(arg)) }
-      case 'forget': return { ok: true, ...store.forget(String(arg)) }
-      case 'setNick': return { ok: true, ...store.setNick(arg) }
-      case 'setOpen': return { ok: true, ...store.setOpen(String(arg.id), !!arg.open) }
-      case 'setMeta': return { ok: true, ...store.setMeta(String(arg.id), arg) }
-      case 'setBlocked': return { ok: true, ...store.setBlocked(String(arg.id), arg.list) }
-      case 'setOwnership': return { ok: true, ...store.setOwnership(String(arg.id), arg) }
+      case 'upsert': return { ok: true, ...await store.upsert(arg) }
+      case 'touch': return { ok: true, ...await store.touch(String(arg)) }
+      case 'forget': return { ok: true, ...await store.forget(String(arg)) }
+      case 'setNick': return { ok: true, ...await store.setNick(arg) }
+      case 'setOpen': return { ok: true, ...await store.setOpen(String(arg.id), !!arg.open) }
+      case 'setMeta': return { ok: true, ...await store.setMeta(String(arg.id), arg) }
+      case 'setBlocked': return { ok: true, ...await store.setBlocked(String(arg.id), arg.list) }
+      case 'setOwnership': return { ok: true, ...await store.setOwnership(String(arg.id), arg) }
     }
     return { ok: false, error: 'unknown op' }
   } catch (err) {

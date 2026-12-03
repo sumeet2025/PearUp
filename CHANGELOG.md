@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.3 — 3 Dec 2026
+
+Clear the two high-severity `npm audit` warnings that appeared on every install (Electron and its `extract-zip` installer).
+
+- **Upgrade Electron 37.10.3 → 45.6.0.** That is the current stable and the version `npm audit` recommended. It no longer depends on the vulnerable `extract-zip` package (`@electron-internal/extract-zip` instead). `npm audit` is clean — there is no need to run `npm audit fix --force`, which rewrote `package.json` and the lockfile and blocked branch switches.
+- **safeStorage.** Electron 45 deprecates the synchronous OSCrypt methods and 46 removes them. Saved rooms and the device identity now use the async APIs (`encryptStringAsync` / `decryptStringAsync`). Existing encrypted files still decrypt. The saved-rooms and identity-store helpers await the codec, so a plain (sync) codec still works in tests.
+- No other Electron 38–45 breaking changes apply: `contextIsolation` is already on, the preload already uses `contextBridge`, `sandbox` is already `false` (so the sandboxed-preload Node shim removal does not affect us), `window.open` is already denied, and the permission handler already allows `media` and `display-capture`.
+- README: do not run `npm audit fix --force`. Node 22.21+ or 24 LTS is recommended (it silences EBADENGINE notices from `bare-module-lexer` and `bare-type-stripper`); the app still runs on earlier Node 22, such as 22.13. `engines` is set to `>=22` and is not strict.
+
 ## 0.3.2 — 2 Dec 2026
 
 Blocks that stick, and owner bans (from the three-person test: a blocked person came back by leaving and rejoining).

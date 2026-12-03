@@ -34,14 +34,14 @@ The in-app **About** dialog (button on the join screen and in the main header, a
 
 ## Versions
 
-This branch is **0.3.2**. See [CHANGELOG.md](CHANGELOG.md).
+This branch is **0.3.3**. See [CHANGELOG.md](CHANGELOG.md).
 
 Installed versions from `package-lock.json`:
 
 | Package | Version |
 |---|---|
-| PearUp | 0.3.2 |
-| electron | 37.10.3 |
+| PearUp | 0.3.3 |
+| electron | 45.6.0 |
 | pear-runtime | 1.4.0 |
 | bare-sidecar (embeds Bare 1.39.0) | 0.5.18 |
 | hyperswarm | 4.17.2 |
@@ -105,10 +105,12 @@ All of these were run by Sumeet on Windows PCs, on the `p2p-chess` branch.
 
 ## Prerequisites
 
-- [Node.js LTS](https://nodejs.org/) (18+, 20+ recommended) and npm
+- [Node.js](https://nodejs.org/) **22 or later**, and npm. **22.21+ or 24 LTS** is recommended: it silences the `EBADENGINE` notices from `bare-module-lexer` and `bare-type-stripper`. The app still runs on earlier Node 22 (for example 22.13). The `engines` field is `>=22` and is not strict, so an older 22 does not fail the install.
 - [Git](https://git-scm.com/) ([Git for Windows](https://git-scm.com/download/win) on Windows)
 
-`npm install` downloads Electron (~100 MB) and native prebuilds — the first install takes a minute.
+`npm install` then the first `npm start` downloads Electron (~100 MB) and native prebuilds — the first run takes a minute. (From Electron 42 on, the binary is fetched the first time you start the app, not during `npm install`.)
+
+**Do not run `npm audit fix --force`.** It rewrites `package.json` and `package-lock.json`, which can block a later `git checkout` or `git pull`. The audit warnings on 0.3.2 were from Electron 37 and are cleared in 0.3.3 (`electron@45.6.0`). If `npm audit` still reports something after a `git pull` and `npm install`, leave the files alone and say so rather than force-fixing.
 
 ## Run it
 

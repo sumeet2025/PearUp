@@ -1,7 +1,7 @@
 {
   "name": "peartalk",
   "productName": "PearTalk",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "P2P rooms with chat, calls and games — no server. Private word invites, Pear Runtime + Electron + Hyperswarm.",
   "license": "Apache-2.0",
   "author": "Sumeet (https://github.com/sumeet2025)",
@@ -28,7 +28,7 @@
     "sodium-universal": "^5.0.1"
   },
   "devDependencies": {
-    "electron": "^37.2.0",
+    "electron": "^45.6.0",
     "hyperdht": "^6.37.0"
   },
   "homepage": "https://github.com/sumeet2025/PearUp",
@@ -38,5 +38,8 @@
   },
   "bugs": {
     "url": "https://github.com/sumeet2025/PearUp/issues"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
