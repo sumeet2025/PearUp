@@ -24,7 +24,8 @@ const PearRuntime = require('pear-runtime')
 const QRCode = require('qrcode')
 const pkg = require('../package.json')
 const author = require('../lib/author.json')
-const { flagValue, resolveStoragePath, ALREADY_RUNNING_MESSAGE, IDENTITY_FALLBACK_MESSAGE } = require('./cli-args')
+const { flagValue, resolveStoragePath, ALREADY_RUNNING_MESSAGE, IDENTITY_LOAD_FAILED_MESSAGE } = require('./cli-args')
+const { makeSafeStorageCodec } = require('./safe-storage-codec')
 
 // ---------------------------------------------------------------- CLI flags
 const argv = process.argv.slice(1)
@@ -122,18 +123,33 @@ function startWorker () {
 
   // Give the worker this profile's long-lived device identity (kept in userData,
   // encrypted with the OS keychain where available). Blocks and bans follow it.
-  getIdentitySeed()
+  // Await the load (the 0.3.3 async change left `.seed` on the Promise, so the
+  // worker never received the saved seed and fell back after 8 s).
+  loadIdentitySeed()
     .then((seed) => { if (worker) worker.write(JSON.stringify({ cmd: 'set-identity', seed }) + '\n') })
     .catch((err) => {
       console.error('[peartalk] identity:', err)
       try { if (worker) worker.write(JSON.stringify({ cmd: 'set-identity', error: String((err && err.message) || err) }) + '\n') } catch {}
-      sendToRenderer({ ev: 'toast', text: IDENTITY_FALLBACK_MESSAGE, level: 'error' })
+      sendToRenderer({ ev: 'toast', text: IDENTITY_LOAD_FAILED_MESSAGE, level: 'error' })
     })
 }
 
-async function getIdentitySeed () {
-  const { loadOrCreateIdentity } = await import('../lib/identity-store.mjs')
-  return loadOrCreateIdentity({ file: path.join(app.getPath('userData'), 'identity.json'), codec: makeCodec() }).seed
+// Started as soon as the app is ready, so the seed is usually already in hand
+// when the worker starts. Must `await` loadOrCreateIdentity — it returns a
+// Promise, and `.seed` on that Promise is always undefined.
+let identitySeedPromise = null
+function loadIdentitySeed () {
+  if (!identitySeedPromise) {
+    identitySeedPromise = (async () => {
+      const { loadOrCreateIdentity } = await import('../lib/identity-store.mjs')
+      const ident = await loadOrCreateIdentity({
+        file: path.join(app.getPath('userData'), 'identity.json'),
+        codec: makeCodec()
+      })
+      return ident.seed
+    })()
+  }
+  return identitySeedPromise
 }
 
 ipcMain.on('to-worker', (_event, msg) => {
@@ -301,25 +317,9 @@ ipcMain.handle('open-external', (_e, url) => {
 // (Electron safeStorage) when available, and always owner-only (0600).
 let savedRooms = null
 function makeCodec () {
-  const { safeStorage } = require('electron')
-  const MAGIC = Buffer.from('PUENC1')
-  // Electron 45 deprecates the synchronous OSCrypt methods and 46 removes them.
-  // The async APIs use the same key store; existing PUENC1 files still decrypt.
-  return {
-    async encode (text) {
-      if (await safeStorage.isAsyncEncryptionAvailable()) {
-        return Buffer.concat([MAGIC, await safeStorage.encryptStringAsync(text)])
-      }
-      return Buffer.from(text, 'utf8')
-    },
-    async decode (buf) {
-      if (buf.subarray(0, MAGIC.length).equals(MAGIC)) {
-        const { result } = await safeStorage.decryptStringAsync(buf.subarray(MAGIC.length))
-        return result
-      }
-      return buf.toString('utf8')
-    }
-  }
+  // Async first, with a short timeout; fall back to the deprecated sync
+  // methods if async is missing, throws, or hangs (seen on some Windows setups).
+  return makeSafeStorageCodec(require('electron').safeStorage)
 }
 async function getSavedRooms () {
   if (savedRooms) return savedRooms
@@ -400,6 +400,8 @@ async function createWindow () {
 
   await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'))
 
+  // Kick this off before the worker so Open existing room does not wait on it.
+  loadIdentitySeed().catch((err) => console.error('[peartalk] identity preload:', err))
   startWorker()
 }
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.5 — 3 Dec 2026
+
+I fixed opening a saved room on a single window that showed "Could not load your saved device identity… (timed out waiting for the saved identity)".
+
+- **Cause.** In 0.3.3 I made the identity file load async so it could use Electron 45's `decryptStringAsync`, but the main process still took `.seed` from the Promise instead of awaiting it. The worker never received the saved seed, waited 8 seconds, and fell back to a temporary identity. This was not a second window or an office network; it happened on a normal `npm start` when opening an existing room.
+- **Fix.** The saved identity is now awaited and sent to the worker before a room opens. There is no short timeout that mints a temporary key. If a saved file cannot be read, it is left unchanged — I never write a new identity over it. Encryption still prefers the async safeStorage APIs, and falls back to the deprecated sync methods if async is missing, throws, or hangs.
+- Tests for a slow async codec, a hanging decrypt with sync fallback, a failed read that leaves the file in place, and a late identity arriving before the room opens.
+
+
 ## 0.3.4 — 3 Dec 2026
 
 Stops two app windows from sharing one profile (the "Access is denied" cache errors and the "temporary identity" toast).

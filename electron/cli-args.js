@@ -7,8 +7,8 @@ const path = require('node:path')
 const ALREADY_RUNNING_MESSAGE =
   'PearUp is already running with this profile. To run another copy, use npm run start:2 (or start:3, start:4).'
 
-const IDENTITY_FALLBACK_MESSAGE =
-  'Could not load your saved device identity, so this window is using a temporary one. Blocks and bans may not stick after a restart. If another PearUp window is already open with this profile, close the extra window and start a second copy with npm run start:2 (or start:3, start:4).'
+const IDENTITY_LOAD_FAILED_MESSAGE =
+  'Could not load your saved device identity. The saved file was left unchanged. Try opening the room again. If another PearUp window is already open with this profile, close the extra window and start a second copy with npm run start:2 (or start:3, start:4).'
 
 function flagValue (argv, name) {
   const i = argv.indexOf(name)
@@ -35,4 +35,4 @@ function resolveStoragePath (argv, cwd = process.cwd()) {
   return null
 }
 
-module.exports = { flagValue, resolveStoragePath, ALREADY_RUNNING_MESSAGE, IDENTITY_FALLBACK_MESSAGE }
+module.exports = { flagValue, resolveStoragePath, ALREADY_RUNNING_MESSAGE, IDENTITY_LOAD_FAILED_MESSAGE }
