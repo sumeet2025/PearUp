@@ -1,6 +1,6 @@
 # Publishes downloadable installers to a GitHub Release.
 #
-#   git tag v0.3.3 && git push origin v0.3.3
+#   git tag v0.3.4 && git push origin v0.3.4
 #
 # builds Windows (.exe), Linux (.AppImage, .deb) and macOS (.dmg, .zip; Apple Silicon and Intel),
 # all UNSIGNED, and attaches them to the Release for that tag. The tag must match package.json's version.
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to build and publish (for example v0.3.3)
+        description: Existing tag to build and publish (for example v0.3.4)
         required: true
 
 permissions:
