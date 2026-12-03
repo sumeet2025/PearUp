@@ -864,14 +864,17 @@ function renderPeers () {
       badges.appendChild(b)
     }
     li.appendChild(badges)
-    if (!p.self && p.key) {
+    // a member we only know through gossip (no direct connection, e.g. across a
+    // VPN) has no connection key, but its signed device identity still lets us
+    // block or ban it
+    if (!p.self && (p.key || p.ident)) {
       const blk = document.createElement('button')
       blk.className = 'block-btn mini-btn danger'
       blk.textContent = '⛔'
-      blk.title = 'Block on this device only (' + p.key.slice(0, 8) + '): you stop seeing them, other members still do'
+      blk.title = 'Block on this device only (' + (p.key || p.ident).slice(0, 8) + '): you stop seeing them, other members still do'
       blk.onclick = () => {
         if (confirm(`Block ${p.nick} on this device only?\n\nThis device disconnects them and ignores them from now on, even if they rejoin under another name. Other members are not affected.${R_isOwner() ? '\n\nTo remove them for everyone, use the 🔨 ban button.' : ''}`)) {
-          send({ cmd: 'peer-block', id: p.key })
+          send({ cmd: 'peer-block', id: p.key || p.ident })
         }
       }
       li.appendChild(blk)

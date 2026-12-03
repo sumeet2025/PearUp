@@ -34,13 +34,13 @@ The in-app **About** dialog (button on the join screen and in the main header, a
 
 ## Versions
 
-This branch is **0.3.6**. See [CHANGELOG.md](CHANGELOG.md).
+This branch is **0.3.7**. See [CHANGELOG.md](CHANGELOG.md).
 
 Installed versions from `package-lock.json`:
 
 | Package | Version |
 |---|---|
-| PearUp | 0.3.6 |
+| PearUp | 0.3.7 |
 | electron | 45.6.0 |
 | pear-runtime | 1.4.0 |
 | bare-sidecar (embeds Bare 1.39.0) | 0.5.18 |
@@ -160,7 +160,7 @@ then start **PearUp** from your applications menu.
 
 Rooms, nicknames and your device identity are stored per user (Windows `%APPDATA%\PearUp`, macOS `~/Library/Application Support/PearUp`, Linux `~/.config/PearUp`). Uninstalling the app does not delete them.
 
-If you already used a build that stored data under **PearTalk**, the first launch of 0.3.6 copies that folder into the new PearUp location (saved rooms, device identity, bans and Chromium's `Local State`) and leaves the old folder in place as a backup. On macOS and Linux the OS keychain item is named after the app (`PearTalk Safe Storage` before, `PearUp Safe Storage` after); the app decrypts the copied files with the old name and writes them again under PearUp. On Windows the key lives in `Local State` inside the folder, so the copy is enough. Profiles started with `npm run start:2` (or `--storage`) stay in that folder and are not moved.
+If you already used a build that stored data under **PearTalk**, the first launch of 0.3.7 copies that folder into the new PearUp location (saved rooms, device identity, bans and Chromium's `Local State`) and leaves the old folder in place as a backup. On macOS and Linux the OS keychain item is named after the app (`PearTalk Safe Storage` before, `PearUp Safe Storage` after); the app decrypts the copied files with the old name and writes them again under PearUp. On Windows the key lives in `Local State` inside the folder, so the copy is enough. Profiles started with `npm run start:2` (or `--storage`) stay in that folder and are not moved.
 
 ### Building the installers yourself
 
@@ -175,8 +175,8 @@ The files appear in `dist/`. electron-builder is configured in `electron-builder
 
 ```bash
 git checkout main && git pull
-git tag v0.3.6          # must equal package.json's version
-git push origin v0.3.6
+git tag v0.3.7          # must equal package.json's version
+git push origin v0.3.7
 ```
 
 The **Release** workflow builds all three platforms and attaches the files, with the matching `CHANGELOG.md` section as the notes. Pull requests run the same builds (without publishing) through the **Build** workflow.
@@ -314,6 +314,7 @@ One JSON object per line on each stream:
 |---|---|---|---|
 | `auth` | `proof` | direct | first message on every connection: proves the room secret (see [Security](#security)). Nothing else is accepted before it verifies |
 | `sys` | `hello` | direct | identify on a new connection; carries the device identity key and its signature for this connection, the room name and member limit, and the owner key this peer knows |
+| `sys` | `roster` | gossip | who is in the room; each member's own entry carries its device identity key and a signature over the room and member id, so members that are not directly connected still learn who it is |
 | `sys` | `bans` | gossip + on connect | the owner-signed, numbered ban list |
 | `sys` | `removed` | direct | tells a banned device why it was refused (carries the signed list) |
 | `sys` | `rotate` | gossip | owner-signed notice with the new room words (key change) |
@@ -388,7 +389,7 @@ Hyperswarm's connection keys change every time a room is opened, so they can't r
 A ban is tied to a device identity. **Someone who deletes their profile (or reinstalls) gets a new identity and is no longer banned**, and nothing without a server can stop that, because the room words are all a new device needs. The only complete way to lock a person out is to **change the room words**:
 
 - The owner presses **🔑 Kick & rotate words**. The app generates new words and sends them to everyone currently connected over the already authenticated, encrypted connections, signed by the owner. Members check the signature and the new room id, then **move to the new room automatically** (their saved entry is replaced; local blocks and the ban list come along).
-- Devices that were banned are no longer connected, so they never receive the new words. Members who were offline at that moment, or in the middle of a long network drop, don't get them either and need the new words from the owner.
+- Banned devices are not sent the new words. If a banned device is still connected (for example reached only through another member) and receives the notice anyway, it sees itself on the ban list, does not follow, and leaves. Members who were offline at that moment, or in the middle of a long network drop, don't get them either and need the new words from the owner.
 - To remove someone who came back with a new identity: ban their new identity (🔨), then rotate. That is the only way to guarantee they are out.
 
 ### Limits of owner control without a server

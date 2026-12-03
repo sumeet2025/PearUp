@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.7 — 3 Dec 2026
+
+Owner, ban and kick-and-rotate fixes found while testing 0.3.6 from a Windows host (on a VPN) with members on a Mac.
+
+- **Owner rights on a saved room.** When I reopened a saved room, I only got my owner rights back if the saved entry said "owner". If the entry had my own owner key saved but the owner flag was off, I was treated as a normal member: no owner badge on my name, no 🔨 ban and no 🔑 Kick & rotate words, only the ⛔ local block. Now, if the saved owner key is this device's identity, I am the owner again, whichever way the room is opened.
+- **Owner badge and ban for members I am not directly connected to.** A member's device identity was only learned from a direct connection. With a VPN or a patchy network, two members can be linked only through a third one, and then neither could see the other's identity: the host had no 🔨 for that member (it could not be identified), and the member did not see the owner's badge. Each member now adds a signed statement "this member id is this device" to its own roster report, which is passed on from member to member. It is checked against the room and the member id, and it is only used for the owner badge and for owner actions such as ban. It is never used to drop or refuse traffic, and a direct connection always wins over it. The owner also sees the owner badge on its own name now.
+- **Kick and rotate no longer brings back a banned member.** The rotation notice was sent to every connection, including a banned member that was still connected (for example one reached only through another member), and a banned member that got it moved to the new words with everyone else. The owner now skips banned connections when sending the notice, a member that finds itself on the ban list (current or carried in the notice) does not follow it and leaves, and a device that opens a room with a saved ban list that bans it leaves straight away. The ⛔ / 🔨 buttons now also show for members known only through gossip.
+
+Known limit: if this device's identity itself changed (for example the saved identity could not be read and a new profile was started), the saved owner key belongs to the old identity, and ownership cannot be recovered. In that case create a new room.
+
 ## 0.3.6 — 3 Dec 2026
 
 The app is now named **PearUp** everywhere: the package, the window title, and the installers (`PearUp-Setup-…exe`, `PearUp-…AppImage`, `PearUp-….dmg`).
