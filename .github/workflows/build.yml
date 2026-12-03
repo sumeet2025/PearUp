@@ -66,7 +66,9 @@ jobs:
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        run: node scripts/smoke.mjs dist/win-unpacked/PearTalk.exe
+        run: |
+          ls dist dist/win-unpacked | head -40
+          node scripts/smoke.mjs dist/win-unpacked/PearTalk.exe
       - name: Smoke test (macOS)
         if: runner.os == 'macOS'
         run: node scripts/smoke.mjs dist/mac-arm64/PearTalk.app/Contents/MacOS/PearTalk
