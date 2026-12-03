@@ -2,7 +2,7 @@
 
 ## 0.3.5 — 3 Dec 2026
 
-The first tag-triggered Release run failed because electron-builder tried to publish on its own (no `GH_TOKEN`). Builds now pass `--publish never`; the workflow still attaches the installers to the GitHub Release.
+The first tag-triggered Release run failed because electron-builder tried to publish on its own (no `GH_TOKEN`). The `dist*` scripts and the workflows now pass `--publish never`; the workflow still attaches the installers to the GitHub Release.
 
 I fixed opening a saved room on a single window that showed "Could not load your saved device identity… (timed out waiting for the saved identity)".
 
