@@ -1,0 +1,84 @@
+# Builds the installers on every pull request (and push to main) to prove packaging works.
+# Nothing is published here; releases come from release.yml.
+name: Build (PR check)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm audit --audit-level=moderate
+        continue-on-error: true
+      - run: npm test
+
+  package:
+    name: Package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, script: dist:win }
+          - { name: Linux, os: ubuntu-latest, script: dist:linux }
+          - { name: macOS, os: macos-latest, script: dist:mac }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build installers (unsigned)
+        run: npm run ${{ matrix.script }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: List artifacts
+        shell: bash
+        run: ls -la dist/*.exe dist/*.AppImage dist/*.deb dist/*.dmg dist/*.zip 2>/dev/null || true
+
+      # Smoke test: start the packaged app and wait for the embedded Bare worker to report ready.
+      - name: Smoke test (Linux AppImage)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libfuse2t64 || sudo apt-get install -y -qq xvfb libfuse2
+          xvfb-run -a node scripts/smoke.mjs dist/linux-unpacked/peartalk --no-sandbox
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: node scripts/smoke.mjs dist/win-unpacked/PearTalk.exe
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: node scripts/smoke.mjs dist/mac-arm64/PearTalk.app/Contents/MacOS/PearTalk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PearTalk-${{ matrix.name }}
+          path: |
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
