@@ -16,7 +16,7 @@
  *   --bootstrap <h:p> use a private/local HyperDHT bootstrap (dev/testing)
  */
 
-const { app, BrowserWindow, ipcMain, session, Menu, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, session, Menu, shell, dialog } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
@@ -24,26 +24,45 @@ const PearRuntime = require('pear-runtime')
 const QRCode = require('qrcode')
 const pkg = require('../package.json')
 const author = require('../lib/author.json')
+const { flagValue, resolveStoragePath, ALREADY_RUNNING_MESSAGE, IDENTITY_FALLBACK_MESSAGE } = require('./cli-args')
 
 // ---------------------------------------------------------------- CLI flags
 const argv = process.argv.slice(1)
 
-function flagValue (name) {
-  const i = argv.indexOf(name)
-  return i !== -1 && i + 1 < argv.length ? argv[i + 1] : null
-}
-
-const customStorage = flagValue('--storage')
+// A trailing bare digit is what `npm start 2` produces; treat it as
+// `--storage ./.instances/2`. Must set userData before taking the instance lock
+// so start:2 / start:3 / start:4 each get their own lock.
+const customStorage = resolveStoragePath(argv)
 if (customStorage) {
   // Isolate the Chromium profile as well so multiple local instances can run.
-  app.setPath('userData', path.resolve(customStorage))
+  app.setPath('userData', customStorage)
 }
 
 const updatesEnabled = argv.includes('--updates')
 
 // --bootstrap host:port[,host:port]  use a private HyperDHT (e.g. `npm run testnet`)
 // instead of the public bootstrap nodes. Handy for offline/same-machine testing.
-const bootstrap = flagValue('--bootstrap') || ''
+const bootstrap = flagValue(argv, '--bootstrap') || ''
+
+// One running app per profile (userData folder). A second `npm start` on the
+// default profile focuses the existing window instead of sharing the cache.
+const gotTheLock = app.requestSingleInstanceLock()
+if (!gotTheLock) {
+  // A modal dialog hangs headless CI / xvfb smokes; print instead there.
+  if (process.env.CI || process.env.PEARTALK_SMOKE || process.env.PEARTALK_NO_DIALOG) {
+    console.error(ALREADY_RUNNING_MESSAGE)
+  } else {
+    dialog.showErrorBox('PearUp is already running', ALREADY_RUNNING_MESSAGE)
+  }
+  app.exit(0)
+} else {
+  app.on('second-instance', () => {
+    if (!win || win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  })
+}
 
 // ------------------------------------------------------------------ globals
 let pear = null
@@ -99,7 +118,11 @@ function startWorker () {
   // encrypted with the OS keychain where available). Blocks and bans follow it.
   getIdentitySeed()
     .then((seed) => { if (worker) worker.write(JSON.stringify({ cmd: 'set-identity', seed }) + '\n') })
-    .catch((err) => console.error('[peartalk] identity:', err))
+    .catch((err) => {
+      console.error('[peartalk] identity:', err)
+      try { if (worker) worker.write(JSON.stringify({ cmd: 'set-identity', error: String((err && err.message) || err) }) + '\n') } catch {}
+      sendToRenderer({ ev: 'toast', text: IDENTITY_FALLBACK_MESSAGE, level: 'error' })
+    })
 }
 
 async function getIdentitySeed () {
@@ -375,24 +398,27 @@ async function createWindow () {
 }
 
 // ---------------------------------------------------------------- lifecycle
-app.whenReady().then(() => { setupAbout(); return createWindow() })
+// A second instance already called app.exit(); do not boot Pear or a window.
+if (gotTheLock) {
+  app.whenReady().then(() => { setupAbout(); return createWindow() })
 
-app.on('window-all-closed', () => app.quit())
+  app.on('window-all-closed', () => app.quit())
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow()
-})
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
 
-let quitting = false
-app.on('before-quit', (event) => {
-  if (quitting) return
-  event.preventDefault()
-  quitting = true
-  const done = () => app.quit()
-  Promise.resolve()
-    .then(() => { try { if (worker) worker.destroy() } catch {} })
-    .then(() => { try { if (pear) return pear.close() } catch {} })
-    .then(done, done)
-  // Never hang on teardown:
-  setTimeout(done, 2500).unref()
-})
+  let quitting = false
+  app.on('before-quit', (event) => {
+    if (quitting) return
+    event.preventDefault()
+    quitting = true
+    const done = () => app.quit()
+    Promise.resolve()
+      .then(() => { try { if (worker) worker.destroy() } catch {} })
+      .then(() => { try { if (pear) return pear.close() } catch {} })
+      .then(done, done)
+    // Never hang on teardown:
+    setTimeout(done, 2500).unref()
+  })
+}
