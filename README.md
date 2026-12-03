@@ -175,8 +175,8 @@ The files appear in `dist/`. electron-builder is configured in `electron-builder
 
 ```bash
 git checkout main && git pull
-git tag v0.3.4          # must equal package.json's version
-git push origin v0.3.4
+git tag v0.3.5          # must equal package.json's version
+git push origin v0.3.5
 ```
 
 The **Release** workflow builds all three platforms and attaches the files, with the matching `CHANGELOG.md` section as the notes. Pull requests run the same builds (without publishing) through the **Build** workflow.
