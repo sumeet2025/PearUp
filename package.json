@@ -14,7 +14,12 @@
     "start:3": "electron . --no-updates --storage ./.instances/3",
     "start:4": "electron . --no-updates --storage ./.instances/4",
     "test": "node --test \"test/*.test.mjs\"",
-    "testnet": "node scripts/testnet.mjs"
+    "testnet": "node scripts/testnet.mjs",
+    "dist": "node ./node_modules/electron-builder/cli.js",
+    "dist:linux": "node ./node_modules/electron-builder/cli.js --linux",
+    "dist:win": "node ./node_modules/electron-builder/cli.js --win",
+    "dist:mac": "node ./node_modules/electron-builder/cli.js --mac",
+    "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
     "@scure/bip39": "^2.4.0",
@@ -29,6 +34,7 @@
   },
   "devDependencies": {
     "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
     "hyperdht": "^6.37.0"
   },
   "homepage": "https://github.com/sumeet2025/PearUp",
@@ -41,5 +47,17 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "minimatch": "^11.0.10",
+      "tar": "^8.1.0"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.10",
+      "dir-compare": {
+        "minimatch": "^3.1.5"
+      }
+    }
   }
 }

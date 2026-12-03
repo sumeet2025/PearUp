@@ -20,6 +20,16 @@ Stops two app windows from sharing one profile (the "Access is denied" cache err
 
 ## 0.3.3 — 3 Dec 2026
 
+**Downloadable releases.** Windows, Linux and Mac installers are built by GitHub Actions and published on the repository's Releases page, so people can try PearUp without Node or git.
+
+- **electron-builder** packages the app (`npm run dist:win`, `dist:linux`, `dist:mac`; config in `electron-builder.js`): Windows NSIS installer (x64), Linux AppImage and `.deb` (x64), Mac `.dmg` and `.zip` for Apple Silicon (arm64) and Intel (x64). **All unsigned**: no Windows certificate, no Apple Developer ID, no notarization. The Mac app is only ad-hoc signed (`scripts/after-pack.cjs`), which Apple Silicon needs to run it.
+- **No `app.asar`.** The Bare worker runs as a separate process, so `workers/`, `lib/`, `renderer/` and `node_modules` (with the sodium, udx and Bare prebuilds) are shipped as plain files. Prebuilds for other operating systems are left out.
+- **Workflows.** `.github/workflows/build.yml` runs the tests and builds all three platforms on every pull request without publishing, then starts the packaged app and waits for the Bare worker to come up (`scripts/smoke.mjs`, `PEARTALK_SMOKE=1`). `.github/workflows/release.yml` runs when a `v*` tag is pushed (or by hand) and attaches the installers to a GitHub Release, using the matching section of this changelog as the notes. The tag must equal the `package.json` version.
+- README: a **Download** section with the first-run steps for Windows SmartScreen, Mac Gatekeeper and the Linux AppImage.
+- `npm audit` stays at 0: `tar` and `minimatch` are pinned to patched versions through `overrides` for the build tooling.
+
+### Electron upgrade (also in 0.3.3)
+
 Clear the two high-severity `npm audit` warnings that appeared on every install (Electron and its `extract-zip` installer).
 
 - **Upgrade Electron 37.10.3 → 45.6.0.** That is the current stable and the version `npm audit` recommended. It no longer depends on the vulnerable `extract-zip` package (`@electron-internal/extract-zip` instead). `npm audit` is clean — there is no need to run `npm audit fix --force`, which rewrote `package.json` and the lockfile and blocked branch switches.

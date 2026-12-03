@@ -1,0 +1,122 @@
+# Publishes downloadable installers to a GitHub Release.
+#
+#   git tag v0.3.5 && git push origin v0.3.5
+#
+# builds Windows (.exe), Linux (.AppImage, .deb) and macOS (.dmg, .zip; Apple Silicon and Intel),
+# all UNSIGNED, and attaches them to the Release for that tag. The tag must match package.json's version.
+# Run it by hand (workflow_dispatch) with an existing tag to rebuild/re-upload that release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and publish (for example v0.3.5)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, script: dist:win }
+          - { name: Linux, os: ubuntu-latest, script: dist:linux }
+          - { name: macOS, os: macos-latest, script: dist:mac }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Tag must match package.json version
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::Tag $TAG does not match package.json version $VERSION"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm test
+        if: runner.os == 'Linux'
+      - name: Build installers (unsigned)
+        run: npm run ${{ matrix.script }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PearTalk-${{ matrix.name }}
+          path: |
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          # the section that starts with "## <version>" up to the next "## "
+          awk -v v="$VERSION" '
+            $0 ~ "^## " v "([^0-9.]|$)" { on=1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "See [CHANGELOG.md](CHANGELOG.md)." > notes.md; fi
+          cat >> notes.md <<'NOTES'
+
+          ---
+          **Downloads are unsigned.** First-run steps for Windows SmartScreen, macOS Gatekeeper and the Linux AppImage are in the
+          [README](https://github.com/sumeet2025/PearUp#download).
+
+          | Platform | File |
+          |---|---|
+          | Windows 10/11 (x64) | `PearTalk-Setup-*-win-x64.exe` |
+          | macOS, Apple Silicon (M1 and newer) | `PearTalk-*-mac-arm64.dmg` (or `.zip`) |
+          | macOS, Intel | `PearTalk-*-mac-x64.dmg` (or `.zip`) |
+          | Linux, any distro (x64) | `PearTalk-*-linux-x86_64.AppImage` |
+          | Linux, Debian/Ubuntu (x64) | `PearTalk-*-linux-amd64.deb` |
+          NOTES
+          cat notes.md
+      - name: Create or update the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: PearUp ${{ github.event.inputs.tag || github.ref_name }}
+          body_path: notes.md
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            artifacts/*.exe
+            artifacts/*.AppImage
+            artifacts/*.deb
+            artifacts/*.dmg
+            artifacts/*.zip

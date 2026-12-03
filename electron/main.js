@@ -99,7 +99,13 @@ function startWorker () {
       buf = buf.slice(i + 1)
       if (!line.trim()) continue
       try {
-        sendToRenderer(JSON.parse(line))
+        const msg = JSON.parse(line)
+        sendToRenderer(msg)
+        // CI/packaging smoke test: PEARTALK_SMOKE=1 exits as soon as the Bare worker reports ready.
+        if (process.env.PEARTALK_SMOKE && msg.ev === 'worker-ready') {
+          console.log('[smoke] worker-ready storage=' + (msg.storage || ''))
+          setTimeout(() => app.quit(), 500)
+        }
       } catch (err) {
         console.error('[peartalk] bad worker message:', err)
       }
