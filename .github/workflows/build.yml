@@ -54,7 +54,6 @@ jobs:
         run: npm run ${{ matrix.script }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-          DEBUG: electron-builder
       - name: List artifacts
         shell: bash
         run: ls -la dist/*.exe dist/*.AppImage dist/*.deb dist/*.dmg dist/*.zip 2>/dev/null || true
