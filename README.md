@@ -34,13 +34,13 @@ The in-app **About** dialog (button on the join screen and in the main header, a
 
 ## Versions
 
-This branch is **0.3.4**. See [CHANGELOG.md](CHANGELOG.md).
+This branch is **0.3.5**. See [CHANGELOG.md](CHANGELOG.md).
 
 Installed versions from `package-lock.json`:
 
 | Package | Version |
 |---|---|
-| PearUp | 0.3.4 |
+| PearUp | 0.3.5 |
 | electron | 45.6.0 |
 | pear-runtime | 1.4.0 |
 | bare-sidecar (embeds Bare 1.39.0) | 0.5.18 |
@@ -155,6 +155,8 @@ npm start 2
 (`npm run start:3` / `npm start 3`, and 4, for more windows.)
 
 Do not start a second window with a plain `npm start` while the first is still open: both would share the default profile. PearUp now refuses that — it focuses the window that is already open and tells you to use `start:2`. (On Windows that shared-profile case used to print `Unable to move the cache: Access is denied` and `Gpu Cache Creation failed`, and one window would get a temporary identity, so it could look like a duplicate "Owner" in the participants list. An office network is not the cause.)
+
+In 0.3.3–0.3.4 a single window could also show "Could not load your saved device identity… (timed out waiting for the saved identity)" when you opened a saved room. That was a bug in the identity loader (it did not wait for the async read), not a second window. I fixed that in 0.3.5: the saved identity is awaited before the room opens, and a failed read never overwrites the saved file with a temporary key.
 
 1. In window A, pick a nickname and a room name, click **Create room**. The room's **Invite** button shows the 6 words and a QR code.
 2. In window B, pick a nickname, paste the **same words** (or the `pearup://` link, or use **Scan QR**), click **Join room**. Within a few seconds both sidebars should list two participants.

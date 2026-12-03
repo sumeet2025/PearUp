@@ -42,7 +42,29 @@ test('the already-running message tells the user how to start a second copy', ()
   assert.match(ALREADY_RUNNING_MESSAGE, /npm run start:2/)
 })
 
-test('a missing device identity is explained clearly and does not block joining', { timeout: 20000 }, async (t) => {
+test('a late identity load is awaited: the saved seed is used, no temporary identity', { timeout: 20000 }, async (t) => {
+  const events = []
+  const mgr = createRoomManager({
+    emit: (ev, d = {}) => events.push({ ev, ...d }),
+    waitForIdentity: true,
+    identityWaitMs: 0,
+    testHooks: true,
+    flushTimeout: 1000
+  })
+  t.after(() => mgr.destroy())
+  const seed = 'ab'.repeat(32)
+  const join = mgr.command({ cmd: 'join', invite: newInvite(), nick: 'Ada' })
+  await new Promise((r) => setTimeout(r, 80))
+  assert.ok(!events.some((e) => e.ev === 'room-opened'), 'join waits for the saved identity')
+  assert.ok(!events.some((e) => e.ev === 'toast' && /temporary/.test(e.text)))
+  await mgr.command({ cmd: 'set-identity', seed })
+  await join
+  assert.ok(events.some((e) => e.ev === 'identity' && e.id), 'the saved identity is applied')
+  assert.ok(events.some((e) => e.ev === 'room-opened'), 'the room opens after the seed arrives')
+  assert.ok(!events.some((e) => e.ev === 'toast' && /temporary|timed out/.test(e.text)))
+})
+
+test('a missing device identity times out with a clear error and does not open the room as a new device', { timeout: 20000 }, async (t) => {
   const events = []
   const mgr = createRoomManager({
     emit: (ev, d = {}) => events.push({ ev, ...d }),
@@ -53,13 +75,14 @@ test('a missing device identity is explained clearly and does not block joining'
   })
   t.after(() => mgr.destroy())
   await mgr.command({ cmd: 'join', invite: newInvite(), nick: 'Ada' })
-  const toast = events.find((e) => e.ev === 'toast' && /temporary one/.test(e.text))
-  assert.ok(toast, 'a helpful fallback toast is shown')
-  assert.match(toast.text, /npm run start:2/)
-  assert.ok(events.some((e) => e.ev === 'room-opened'), 'joining still works on a temporary identity')
+  const toast = events.find((e) => e.ev === 'toast' && /saved device identity/.test(e.text))
+  assert.ok(toast, 'a helpful error toast is shown')
+  assert.match(toast.text, /left unchanged/)
+  assert.match(toast.text, /timed out waiting for the saved identity/)
+  assert.ok(!events.some((e) => e.ev === 'room-opened'), 'the room is not opened under a temporary identity')
 })
 
-test('an identity-load error from the app is applied immediately, without waiting for the timeout', { timeout: 10000 }, async (t) => {
+test('an identity-load error from the app is applied immediately, without waiting for a timeout', { timeout: 10000 }, async (t) => {
   const events = []
   const mgr = createRoomManager({
     emit: (ev, d = {}) => events.push({ ev, ...d }),
@@ -70,10 +93,12 @@ test('an identity-load error from the app is applied immediately, without waitin
   })
   t.after(() => mgr.destroy())
   await mgr.command({ cmd: 'set-identity', error: 'EACCES' })
-  const toast = events.find((e) => e.ev === 'toast' && /temporary one/.test(e.text))
+  const toast = events.find((e) => e.ev === 'toast' && /saved device identity/.test(e.text))
   assert.ok(toast)
   assert.match(toast.text, /EACCES/)
+  assert.match(toast.text, /left unchanged/)
   const t0 = Date.now()
   await mgr.command({ cmd: 'join', invite: newInvite(), nick: 'Ada' })
   assert.ok(Date.now() - t0 < 2000, 'join does not wait for the identity timeout')
+  assert.ok(!events.some((e) => e.ev === 'room-opened'), 'the room is not opened under a temporary identity')
 })
