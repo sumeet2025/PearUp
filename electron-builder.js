@@ -29,6 +29,9 @@ module.exports = {
   npmRebuild: false, // every native addon ships as a prebuild; nothing to compile
   nodeGypRebuild: false,
   buildDependenciesFromSource: false,
+  // Releases are published by .github/workflows/release.yml, not by electron-builder.
+  // Without this, a v* tag makes electron-builder try to publish and fail (no GH_TOKEN).
+  publish: 'never',
 
   // The Bare worker (workers/main.mjs) is started as a separate process by
   // bare-sidecar, so it, lib/ and its node_modules must be real files on disk,
