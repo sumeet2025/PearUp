@@ -2,6 +2,8 @@
 
 ## 0.3.5 — 3 Dec 2026
 
+The first tag-triggered Release run failed because electron-builder tried to publish on its own (no `GH_TOKEN`). The `dist*` scripts and the workflows now pass `--publish never`; the workflow still attaches the installers to the GitHub Release.
+
 I fixed opening a saved room on a single window that showed "Could not load your saved device identity… (timed out waiting for the saved identity)".
 
 - **Cause.** In 0.3.3 I made the identity file load async so it could use Electron 45's `decryptStringAsync`, but the main process still took `.seed` from the Promise instead of awaiting it. The worker never received the saved seed, waited 8 seconds, and fell back to a temporary identity. This was not a second window or an office network; it happened on a normal `npm start` when opening an existing room.

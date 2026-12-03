@@ -15,10 +15,10 @@
     "start:4": "electron . --no-updates --storage ./.instances/4",
     "test": "node --test \"test/*.test.mjs\"",
     "testnet": "node scripts/testnet.mjs",
-    "dist": "node ./node_modules/electron-builder/cli.js",
-    "dist:linux": "node ./node_modules/electron-builder/cli.js --linux",
-    "dist:win": "node ./node_modules/electron-builder/cli.js --win",
-    "dist:mac": "node ./node_modules/electron-builder/cli.js --mac",
+    "dist": "node ./node_modules/electron-builder/cli.js --publish never",
+    "dist:linux": "node ./node_modules/electron-builder/cli.js --linux --publish never",
+    "dist:win": "node ./node_modules/electron-builder/cli.js --win --publish never",
+    "dist:mac": "node ./node_modules/electron-builder/cli.js --mac --publish never",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
