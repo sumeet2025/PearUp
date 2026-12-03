@@ -7,7 +7,7 @@ const sessionWhere = (pred) => (e) => e.ev === 'chess' && e.session && pred(e.se
 
 test('chess over the swarm: invite, moves, illegal-move rejection, resign, rematch', { timeout: 90000 }, async (t) => {
   const testnet = await startTestnet()
-  const { a, b } = await joinedPair(testnet, 'pear-chess-test')
+  const { a, b } = await joinedPair(testnet)
   t.after(async () => {
     await a.room.destroy()
     await b.room.destroy()
@@ -76,7 +76,7 @@ test('chess over the swarm: invite, moves, illegal-move rejection, resign, remat
 
   // a modified client sends a move out of turn (black moving first): rejected
   const outOfTurn = b.waitForNext(sessionWhere((s) => s.lastRejected && s.lastRejected.reason === 'not your turn'), 10000, 'out of turn at Grace')
-  a.room._sendRaw(B, { ch: 'game', g: 'chess', t: 'move', gameId: inv2.gameId, ply: 1, move: { from: 'e7', to: 'e5' }, fen: 'x' })
+  a.room._sendRaw(B, { ch: 'game', g: 'chess', t: 'move', gameId: inv2.gameId, ply: 1, move: { from: 'e7', to: 'e5' }, fen: 'x', san: 'e5' })
   await outOfTurn
   assert.equal(b.room.chess.ply, 0)
 

@@ -1,12 +1,18 @@
 import createTestnet from 'hyperdht/testnet.js'
 import { createRoom } from '../lib/room.mjs'
+import { generateInvite, _setKdfParamsForTests } from '../lib/invite.mjs'
+
+// real Argon2id parameters cost ~0.5 s and 256 MiB per derivation; tests use cheap ones
+_setKdfParamsForTests({ ops: 1, mem: 8 * 1024 * 1024 })
+
+export const newInvite = (strength) => generateInvite(strength).phrase
 
 export async function startTestnet (size = 3) {
   return createTestnet(size)
 }
 
 // A room peer with an event log and a promise-based waiter.
-export function makePeer (testnet, name) {
+export function makePeer (testnet, name, extra = {}) {
   const events = []
   const waiters = []
   const emit = (ev, data = {}) => {
@@ -23,7 +29,9 @@ export function makePeer (testnet, name) {
   const room = createRoom({
     emit,
     swarmOptions: { bootstrap: testnet.bootstrap },
-    flushTimeout: 3000
+    flushTimeout: 3000,
+    testHooks: true,
+    ...extra
   })
   const waitFor = (pred, ms = 15000, label = 'event') => {
     const hit = events.find(pred)
@@ -45,17 +53,17 @@ export function makePeer (testnet, name) {
   return { name, room, events, waitFor, waitForNext, send: (cmd) => room.command(cmd) }
 }
 
-export async function joinedPair (testnet, roomCode = 'pear-test-room') {
+export async function joinedPair (testnet, invite = newInvite(), opts = {}) {
   const a = makePeer(testnet, 'Ada')
   const b = makePeer(testnet, 'Grace')
   await Promise.all([
-    a.send({ cmd: 'join', room: roomCode, nick: 'Ada' }),
-    b.send({ cmd: 'join', room: roomCode, nick: 'Grace' })
+    a.send({ cmd: 'join', invite, nick: 'Ada', ...(opts.a || {}) }),
+    b.send({ cmd: 'join', invite, nick: 'Grace', ...(opts.b || {}) })
   ])
   const sees = (p, id) => (e) => e.ev === 'peers' && e.peers.some((m) => m.id === id)
   await Promise.all([
     a.waitFor(sees(a, b.room.selfId), 20000, 'Grace in roster'),
     b.waitFor(sees(b, a.room.selfId), 20000, 'Ada in roster')
   ])
-  return { a, b }
+  return { a, b, invite }
 }

@@ -7,6 +7,8 @@
  *   window.app.onEvent(handler) -> subscribe to worker/pear events
  *   window.app.getAbout()       -> app, author, and runtime versions
  *   window.app.openExternal(url)-> open an allow-listed https URL
+ *   window.app.rooms(op, arg)   -> saved rooms list (list/upsert/touch/forget/...)
+ *   window.app.inviteQr(link)   -> PNG data URL of a pearup://join/... QR
  *   window.app.platform         -> process.platform
  *   window.app.versions         -> { electron, chrome }
  */
@@ -30,6 +32,14 @@ contextBridge.exposeInMainWorld('app', {
 
   openExternal (url) {
     return ipcRenderer.invoke('open-external', url)
+  },
+
+  rooms (op, arg) {
+    return ipcRenderer.invoke('rooms', op, arg)
+  },
+
+  inviteQr (link) {
+    return ipcRenderer.invoke('invite-qr', link)
   },
 
   platform: process.platform,

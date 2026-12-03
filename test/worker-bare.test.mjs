@@ -8,6 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import PearRuntime from 'pear-runtime'
 import createTestnet from 'hyperdht/testnet.js'
+import { generateInvite } from '../lib/invite.mjs'
 
 const entry = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'workers', 'main.mjs')
 
@@ -54,11 +55,25 @@ test('two Bare workers join a room and chat over a local DHT', { timeout: 90000 
     await testnet.destroy()
   })
 
-  const readyA = await a.waitFor((e) => e.ev === 'worker-ready', 20000, 'A ready')
-  const readyB = await b.waitFor((e) => e.ev === 'worker-ready', 20000, 'B ready')
+  await a.waitFor((e) => e.ev === 'worker-ready', 20000, 'A ready')
+  await b.waitFor((e) => e.ev === 'worker-ready', 20000, 'B ready')
 
-  a.send({ cmd: 'join', room: 'Bare-E2E', nick: 'Ada' })
-  b.send({ cmd: 'join', room: 'bare-e2e', nick: 'Grace' })
+  // the app hands each worker its profile's device identity at start
+  a.send({ cmd: 'set-identity', seed: '11'.repeat(32) })
+  b.send({ cmd: 'set-identity', seed: '22'.repeat(32) })
+
+  // real 6-word invite; the worker derives topic + secret with the real Argon2id
+  const inv = generateInvite()
+  a.send({ cmd: 'create', name: 'E2E room', max: 4, nick: 'Ada' })
+  const opened = await a.waitFor((e) => e.ev === 'room-opened', 60000, 'A room-opened')
+  assert.equal(opened.name, 'E2E room')
+  assert.equal(opened.max, 4)
+  assert.equal(opened.owner, true)
+  assert.equal(opened.invite.split(' ').length, 6)
+  assert.ok(inv.phrase) // generator also works outside Bare
+  b.send({ cmd: 'join', invite: opened.invite.toUpperCase().replace(/ /g, '-'), nick: 'Grace' })
+  const readyA = { selfId: (await a.waitFor((e) => e.ev === 'status' && e.joined && e.selfId, 30000, 'A status')).selfId }
+  const readyB = { selfId: (await b.waitFor((e) => e.ev === 'status' && e.joined && e.selfId, 60000, 'B status')).selfId }
 
   await a.waitFor((e) => e.ev === 'peers' && e.peers.some((p) => p.id === readyB.selfId), 30000, 'A sees B')
   await b.waitFor((e) => e.ev === 'peers' && e.peers.some((p) => p.id === readyA.selfId), 30000, 'B sees A')
@@ -66,10 +81,15 @@ test('two Bare workers join a room and chat over a local DHT', { timeout: 90000 
   a.send({ cmd: 'chat', text: 'hello over bare' })
   const msg = await b.waitFor((e) => e.ev === 'chat' && e.text === 'hello over bare', 15000, 'chat at B')
   assert.equal(msg.nick, 'Ada')
+  assert.equal(msg.room, opened.id)
+  // room name travelled to the joiner after the handshake
+  await b.waitFor((e) => e.ev === 'room-meta' && e.name === 'E2E room' && e.max === 4, 15000, 'room meta at B')
 
   // an invalid command must not kill the worker
-  a.send({ cmd: 'join', room: '', nick: 'Ada' })
-  await a.waitFor((e) => e.ev === 'toast' && /room code/i.test(e.text), 5000, 'error toast')
+  a.send({ cmd: 'join', invite: 'abandon abandon abandon', nick: 'Ada' })
+  await a.waitFor((e) => e.ev === 'join-error' && e.code === 'length', 5000, 'error event')
+  a.send({ cmd: 'join', room: 'guessable', nick: 'Ada' })
+  await a.waitFor((e) => e.ev === 'join-error' && e.code === 'short-not-allowed', 5000, 'short refused')
   a.send({ cmd: 'chat', text: 'still alive' })
   await b.waitFor((e) => e.ev === 'chat' && e.text === 'still alive', 15000, 'second chat')
 

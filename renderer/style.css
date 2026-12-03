@@ -260,3 +260,32 @@ html, body {
 .about-versions td { padding: 3px 8px 3px 0; }
 .about-versions td:first-child { color: #94a3b8; width: 42%; }
 .about-versions td:last-child { font-family: ui-monospace, monospace; color: #e2e8f0; }
+
+/* ------------------------------------------------------------ rooms / invites */
+.home-card { padding: 16px; border-radius: 14px; background: rgba(15, 23, 42, 0.6); border: 1px solid #1e293b; }
+.invite-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.invite-grid.words12 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.invite-word { display: flex; gap: 6px; align-items: baseline; padding: 8px 10px; border-radius: 10px;
+  background: #0b1220; border: 1px solid #263349; font-family: ui-monospace, monospace; font-size: 15px; color: #e2e8f0; }
+.invite-word .n { color: #64748b; font-size: 11px; min-width: 16px; text-align: right; }
+.saved-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px;
+  background: rgba(15, 23, 42, 0.6); border: 1px solid #1e293b; }
+.saved-row:hover { border-color: #334155; }
+.saved-row .nm { font-weight: 600; }
+.saved-row .sub { font-size: 11px; color: #64748b; }
+.mini-btn { padding: 4px 10px; border-radius: 8px; background: #1e293b; border: 1px solid #334155; font-size: 12px; color: #cbd5e1; }
+.mini-btn:hover { border-color: #34d399; color: #fff; }
+.mini-btn.danger:hover { border-color: #fb7185; color: #fda4af; }
+.room-pill { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 6px 8px; border-radius: 10px;
+  font-size: 13px; border: 1px solid transparent; color: #cbd5e1; }
+.room-pill:hover { background: #111a2b; }
+.room-pill.active { background: #0f2a22; border-color: rgba(52, 211, 153, 0.5); color: #fff; }
+.unread-badge { margin-left: auto; min-width: 18px; padding: 0 6px; border-radius: 9px; background: #34d399; color: #052e22;
+  font-size: 11px; font-weight: 700; text-align: center; }
+.block-btn { opacity: 0; margin-left: 4px; font-size: 12px; }
+.peer-row:hover .block-btn { opacity: 1; }
+
+/* a peer whose connection dropped: still listed, clearly not here right now */
+.peer-offline { opacity: 0.55; }
+.peer-offline .peer-avatar { filter: grayscale(1); }
+.badge-offline { color: #fcd34d; border-color: #92400e; }

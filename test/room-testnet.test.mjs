@@ -4,7 +4,7 @@ import { startTestnet, joinedPair } from './helpers.mjs'
 
 test('two peers discover each other on a local DHT and exchange chat', { timeout: 60000 }, async (t) => {
   const testnet = await startTestnet()
-  const { a, b } = await joinedPair(testnet, 'pear-chat-test')
+  const { a, b } = await joinedPair(testnet)
   t.after(async () => {
     await a.room.destroy()
     await b.room.destroy()
@@ -37,8 +37,8 @@ test('peers in different rooms do not see each other', { timeout: 60000 }, async
     await testnet.destroy()
   })
   await Promise.all([
-    a.send({ cmd: 'join', room: 'room-one', nick: 'Ada' }),
-    b.send({ cmd: 'join', room: 'room-two', nick: 'Grace' })
+    a.send({ cmd: 'join', room: 'room-one', allowShort: true, nick: 'Ada' }),
+    b.send({ cmd: 'join', room: 'room-two', allowShort: true, nick: 'Grace' })
   ])
   await new Promise((r) => setTimeout(r, 3000))
   const lastPeers = [...a.events].reverse().find((e) => e.ev === 'peers')

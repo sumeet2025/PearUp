@@ -16,7 +16,7 @@
  *   --bootstrap <h:p> use a private/local HyperDHT bootstrap (dev/testing)
  */
 
-const { app, BrowserWindow, ipcMain, session, Menu, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, session, Menu, shell, dialog } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
@@ -24,26 +24,46 @@ const PearRuntime = require('pear-runtime')
 const QRCode = require('qrcode')
 const pkg = require('../package.json')
 const author = require('../lib/author.json')
+const { flagValue, resolveStoragePath, ALREADY_RUNNING_MESSAGE, IDENTITY_LOAD_FAILED_MESSAGE } = require('./cli-args')
+const { makeSafeStorageCodec } = require('./safe-storage-codec')
 
 // ---------------------------------------------------------------- CLI flags
 const argv = process.argv.slice(1)
 
-function flagValue (name) {
-  const i = argv.indexOf(name)
-  return i !== -1 && i + 1 < argv.length ? argv[i + 1] : null
-}
-
-const customStorage = flagValue('--storage')
+// A trailing bare digit is what `npm start 2` produces; treat it as
+// `--storage ./.instances/2`. Must set userData before taking the instance lock
+// so start:2 / start:3 / start:4 each get their own lock.
+const customStorage = resolveStoragePath(argv)
 if (customStorage) {
   // Isolate the Chromium profile as well so multiple local instances can run.
-  app.setPath('userData', path.resolve(customStorage))
+  app.setPath('userData', customStorage)
 }
 
 const updatesEnabled = argv.includes('--updates')
 
 // --bootstrap host:port[,host:port]  use a private HyperDHT (e.g. `npm run testnet`)
 // instead of the public bootstrap nodes. Handy for offline/same-machine testing.
-const bootstrap = flagValue('--bootstrap') || ''
+const bootstrap = flagValue(argv, '--bootstrap') || ''
+
+// One running app per profile (userData folder). A second `npm start` on the
+// default profile focuses the existing window instead of sharing the cache.
+const gotTheLock = app.requestSingleInstanceLock()
+if (!gotTheLock) {
+  // A modal dialog hangs headless CI / xvfb smokes; print instead there.
+  if (process.env.CI || process.env.PEARTALK_SMOKE || process.env.PEARTALK_NO_DIALOG) {
+    console.error(ALREADY_RUNNING_MESSAGE)
+  } else {
+    dialog.showErrorBox('PearUp is already running', ALREADY_RUNNING_MESSAGE)
+  }
+  app.exit(0)
+} else {
+  app.on('second-instance', () => {
+    if (!win || win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  })
+}
 
 // ------------------------------------------------------------------ globals
 let pear = null
@@ -94,6 +114,36 @@ function startWorker () {
   worker.on('close', () => {
     sendToRenderer({ ev: 'worker-closed' })
   })
+
+  // Give the worker this profile's long-lived device identity (kept in userData,
+  // encrypted with the OS keychain where available). Blocks and bans follow it.
+  // Await the load (the 0.3.3 async change left `.seed` on the Promise, so the
+  // worker never received the saved seed and fell back after 8 s).
+  loadIdentitySeed()
+    .then((seed) => { if (worker) worker.write(JSON.stringify({ cmd: 'set-identity', seed }) + '\n') })
+    .catch((err) => {
+      console.error('[peartalk] identity:', err)
+      try { if (worker) worker.write(JSON.stringify({ cmd: 'set-identity', error: String((err && err.message) || err) }) + '\n') } catch {}
+      sendToRenderer({ ev: 'toast', text: IDENTITY_LOAD_FAILED_MESSAGE, level: 'error' })
+    })
+}
+
+// Started as soon as the app is ready, so the seed is usually already in hand
+// when the worker starts. Must `await` loadOrCreateIdentity — it returns a
+// Promise, and `.seed` on that Promise is always undefined.
+let identitySeedPromise = null
+function loadIdentitySeed () {
+  if (!identitySeedPromise) {
+    identitySeedPromise = (async () => {
+      const { loadOrCreateIdentity } = await import('../lib/identity-store.mjs')
+      const ident = await loadOrCreateIdentity({
+        file: path.join(app.getPath('userData'), 'identity.json'),
+        codec: makeCodec()
+      })
+      return ident.seed
+    })()
+  }
+  return identitySeedPromise
 }
 
 ipcMain.on('to-worker', (_event, msg) => {
@@ -177,7 +227,10 @@ async function collectAbout () {
       hyperdht: depVersion('hyperdht'),
       'hypercore-crypto': depVersion('hypercore-crypto'),
       'chess.js': depVersion('chess.js'),
-      b4a: depVersion('b4a')
+      b4a: depVersion('b4a'),
+      '@scure/bip39': depVersion('@scure/bip39'),
+      'sodium-universal': depVersion('sodium-universal'),
+      jsqr: depVersion('jsqr')
     },
     qr: {
       primal: { label: 'Follow on Primal', caption: author.primalDisplay, dataUrl: primalQr, content: author.primalUrl },
@@ -252,6 +305,51 @@ ipcMain.handle('open-external', (_e, url) => {
   return false
 })
 
+// ------------------------------------------------------- saved rooms (local)
+// The list of rooms (name, invite, last used, block list) lives in userData.
+// The invite is a secret, so the file is encrypted with the OS keychain
+// (Electron safeStorage) when available, and always owner-only (0600).
+let savedRooms = null
+function makeCodec () {
+  // Async first, with a short timeout; fall back to the deprecated sync
+  // methods if async is missing, throws, or hangs (seen on some Windows setups).
+  return makeSafeStorageCodec(require('electron').safeStorage)
+}
+async function getSavedRooms () {
+  if (savedRooms) return savedRooms
+  const { createSavedRooms } = await import('../lib/saved-rooms.mjs')
+  const codec = makeCodec()
+  savedRooms = createSavedRooms({ file: path.join(app.getPath('userData'), 'rooms.json'), codec })
+  await savedRooms.load()
+  return savedRooms
+}
+
+ipcMain.handle('rooms', async (_e, op, arg) => {
+  try {
+    const store = await getSavedRooms()
+    switch (op) {
+      case 'list': return { ok: true, ...store.list() }
+      case 'upsert': return { ok: true, ...await store.upsert(arg) }
+      case 'touch': return { ok: true, ...await store.touch(String(arg)) }
+      case 'forget': return { ok: true, ...await store.forget(String(arg)) }
+      case 'setNick': return { ok: true, ...await store.setNick(arg) }
+      case 'setOpen': return { ok: true, ...await store.setOpen(String(arg.id), !!arg.open) }
+      case 'setMeta': return { ok: true, ...await store.setMeta(String(arg.id), arg) }
+      case 'setBlocked': return { ok: true, ...await store.setBlocked(String(arg.id), arg.list) }
+      case 'setOwnership': return { ok: true, ...await store.setOwnership(String(arg.id), arg) }
+    }
+    return { ok: false, error: 'unknown op' }
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) }
+  }
+})
+
+// Invite QR codes (pearup://join/<words>). The QR is exactly as secret as the words.
+ipcMain.handle('invite-qr', async (_e, link) => {
+  if (typeof link !== 'string' || !/^pearup:\/\/join\/[a-z-]{3,200}$/.test(link)) return null
+  return QRCode.toDataURL(link, { margin: 2, width: 320, errorCorrectionLevel: 'M', color: { dark: '#0b0e14', light: '#ffffff' } })
+})
+
 // ------------------------------------------------------------------ window
 async function createWindow () {
   pear = new PearRuntime({
@@ -296,28 +394,33 @@ async function createWindow () {
 
   await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'))
 
+  // Kick this off before the worker so Open existing room does not wait on it.
+  loadIdentitySeed().catch((err) => console.error('[peartalk] identity preload:', err))
   startWorker()
 }
 
 // ---------------------------------------------------------------- lifecycle
-app.whenReady().then(() => { setupAbout(); return createWindow() })
+// A second instance already called app.exit(); do not boot Pear or a window.
+if (gotTheLock) {
+  app.whenReady().then(() => { setupAbout(); return createWindow() })
 
-app.on('window-all-closed', () => app.quit())
+  app.on('window-all-closed', () => app.quit())
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow()
-})
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
 
-let quitting = false
-app.on('before-quit', (event) => {
-  if (quitting) return
-  event.preventDefault()
-  quitting = true
-  const done = () => app.quit()
-  Promise.resolve()
-    .then(() => { try { if (worker) worker.destroy() } catch {} })
-    .then(() => { try { if (pear) return pear.close() } catch {} })
-    .then(done, done)
-  // Never hang on teardown:
-  setTimeout(done, 2500).unref()
-})
+  let quitting = false
+  app.on('before-quit', (event) => {
+    if (quitting) return
+    event.preventDefault()
+    quitting = true
+    const done = () => app.quit()
+    Promise.resolve()
+      .then(() => { try { if (worker) worker.destroy() } catch {} })
+      .then(() => { try { if (pear) return pear.close() } catch {} })
+      .then(done, done)
+    // Never hang on teardown:
+    setTimeout(done, 2500).unref()
+  })
+}

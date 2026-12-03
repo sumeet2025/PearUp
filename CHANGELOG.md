@@ -1,5 +1,70 @@
 # Changelog
 
+## 0.3.5 — 3 Dec 2026
+
+I fixed opening a saved room on a single window that showed "Could not load your saved device identity… (timed out waiting for the saved identity)".
+
+- **Cause.** In 0.3.3 I made the identity file load async so it could use Electron 45's `decryptStringAsync`, but the main process still took `.seed` from the Promise instead of awaiting it. The worker never received the saved seed, waited 8 seconds, and fell back to a temporary identity. This was not a second window or an office network; it happened on a normal `npm start` when opening an existing room.
+- **Fix.** The saved identity is now awaited and sent to the worker before a room opens. There is no short timeout that mints a temporary key. If a saved file cannot be read, it is left unchanged — I never write a new identity over it. Encryption still prefers the async safeStorage APIs, and falls back to the deprecated sync methods if async is missing, throws, or hangs.
+- Tests for a slow async codec, a hanging decrypt with sync fallback, a failed read that leaves the file in place, and a late identity arriving before the room opens.
+
+
+## 0.3.4 — 3 Dec 2026
+
+Stops two app windows from sharing one profile (the "Access is denied" cache errors and the "temporary identity" toast).
+
+- **One window per profile.** PearUp now takes a single-instance lock on the profile folder (`userData`, or `--storage`). A second `npm start` (or a second launch of the installed app) focuses the window that is already open and shows: "PearUp is already running with this profile. To run another copy, use npm run start:2 (or start:3, start:4)." `npm run start:2` / `start:3` / `start:4` still work, because each uses its own folder and therefore its own lock. This was not caused by an office network; it happened because `npm start 2` used to start a second window on the same folder.
+- **`npm start 2` just works.** A bare digit 1–9 (what `npm start 2` passes through to Electron) is treated as `--storage ./.instances/2`.
+- **Clearer identity-load message.** If the saved device identity cannot be read, the toast now explains that this window is using a temporary identity (so blocks and bans may not stick) and how to start a second copy properly.
+- Tests for the CLI shorthand, the already-running wording, and the identity-fallback toast.
+
+## 0.3.3 — 3 Dec 2026
+
+Clear the two high-severity `npm audit` warnings that appeared on every install (Electron and its `extract-zip` installer).
+
+- **Upgrade Electron 37.10.3 → 45.6.0.** That is the current stable and the version `npm audit` recommended. It no longer depends on the vulnerable `extract-zip` package (`@electron-internal/extract-zip` instead). `npm audit` is clean — there is no need to run `npm audit fix --force`, which rewrote `package.json` and the lockfile and blocked branch switches.
+- **safeStorage.** Electron 45 deprecates the synchronous OSCrypt methods and 46 removes them. Saved rooms and the device identity now use the async APIs (`encryptStringAsync` / `decryptStringAsync`). Existing encrypted files still decrypt. The saved-rooms and identity-store helpers await the codec, so a plain (sync) codec still works in tests.
+- No other Electron 38–45 breaking changes apply: `contextIsolation` is already on, the preload already uses `contextBridge`, `sandbox` is already `false` (so the sandboxed-preload Node shim removal does not affect us), `window.open` is already denied, and the permission handler already allows `media` and `display-capture`.
+- README: do not run `npm audit fix --force`. Node 22.21+ or 24 LTS is recommended (it silences EBADENGINE notices from `bare-module-lexer` and `bare-type-stripper`); the app still runs on earlier Node 22, such as 22.13. `engines` is set to `>=22` and is not strict.
+
+## 0.3.2 — 2 Dec 2026
+
+Blocks that stick, and owner bans (from the three-person test: a blocked person came back by leaving and rejoining).
+
+- **Why the block did not stick.** The block was tied to a connection key that Hyperswarm changes every time a room is opened, so a rejoining person looked like a new device. Every app profile now has a **persistent device identity** (Ed25519, `identity.json`, OS-keychain encrypted where available) that is proven in the handshake by signing that connection's Noise handshake hash. **Blocks are keyed by this identity**, so they survive rejoin, a new nickname and an app restart (they are saved with the room).
+- **Owner bans.** The room creator's identity is the owner key, shared in the handshake and pinned by each member. The owner can ban a device (🔨 in the participants list) and **unban** it (owner panel). The ban list is **signed by the owner**, numbered, bound to the room, passed on between members, saved with the room and applied on every connection, so every member refuses a banned identity's handshake, chat, calls and games, even when the owner is offline. Members ignore ban lists, "removed" notices and key changes that are not signed by the pinned owner. The banned person sees **Removed by owner**.
+- **Kick and rotate.** The owner can generate new room words and send them, signed, over the authenticated connections to everyone still connected (banned devices are not), who move to the new room automatically with their blocks and the ban list. The README says plainly that this is the only full guarantee without a server, since a person can discard their identity.
+- **Clear labels for the two options.** ⛔ *Block on this device only* (anyone) and 🔨 *Ban from room* (owner only), with confirmations that explain the difference.
+- **Hello first.** A connection must complete the identity step before anything else is accepted; claiming another device's identity or skipping the step cuts the connection off.
+- Not built: owner-appointed moderators.
+- Tests: 72 (new: block persists across rejoin with a new name and an app restart, owner ban enforced by other members including with the owner offline, unban, forged ban lists / "removed" notices / key changes ignored, saved ban list applied without the owner, rotation moves members and leaves the banned identity behind, identity impersonation and skipped-hello refused, saved owner key and bans, identity file).
+
+## 0.3.1 — 2 Dec 2026
+
+Fixes from the first two-PC retest of 0.3.0.
+
+- **Participants and peer count stayed empty while chat still arrived.** Members are now tracked from their live, verified connection: a connection can no longer end up missing from the table (a reconnecting device replaces its old link instead of orphaning it; a connection that is turned away never removes someone else's; any greeted connection that is still talking re-registers itself). A newcomer who has not been admitted yet no longer enforces the member limit on other people.
+- **Connection loss is visible.** A peer whose connection drops without a goodbye (lost internet, hotspot gone) is listed as "offline · reconnecting…" for 90 s instead of vanishing or lingering as online; the header says "N reconnecting…"; a silent connection is declared dead after 30 s. They are back automatically when the link returns.
+- **Member limit counts online members only.** A device that left or dropped frees its slot, and the same device reconnecting never counts twice.
+- **Chess** shows "opponent disconnected — waiting for them to reconnect…" instead of "Waiting for someone to join", moves are refused while the opponent is away (so the boards cannot drift apart), and the challenge list only offers online players.
+- **Camera stayed in use after scanning a QR code** (Windows allows only one user of the camera), so the next video call failed with "Could not start video source". The scanner now lives in `renderer/scanner.js` and stops every camera track when a code is found, on Cancel/✕/Esc, on errors, and when it is closed while the camera is still starting. Starting a call also releases the scanner first and retries once if the camera is momentarily busy.
+- **"Room is full" is shown once.** The duplicate toast and the stray "X left" / "lost connection" notices for a rejected join are gone.
+- Tests: 63 (new: leave and rejoin with a new nickname, same device reconnecting, silent drop with chess, turned-away joiner, scanner camera release).
+
+## 0.3.0 — 2 Dec 2026
+
+Room security and rooms (`rooms-security` branch).
+
+- **Private invites.** Creating a room generates 6 random BIP39 words (66 bits), or 12 words (128 bits, with the BIP39 checksum) for high security. They are shown in a numbered grid with copy buttons, as a `pearup://join/…` link, and as a QR code that can be saved as a PNG. Joining takes the words (any case; spaces, hyphens or commas), the link, a webcam **Scan QR**, or a QR image file. Typos get a clear error with the nearest word.
+- **Slow key derivation.** The topic and the room secret are derived from the words with Argon2id (≈ 0.5 s, 256 MiB) and distinct hash namespaces, so offline guessing against the public topic is expensive.
+- **Mutual proof of the room secret** on every connection (keyed MAC over the Noise handshake hash and the sender's public key). Nothing else is accepted before it verifies; failures are dropped.
+- **Hardened message handling.** Strict schema validation for every message, a 64 KiB line cap, per-peer rate limiting, automatic disconnect and block for oversized, flooding or malformed peers, and guarded handlers so bad input can't crash the worker or the UI.
+- **Block a device** by public key (local), with an unblock list that is saved per room.
+- **Room names, member limits, several rooms.** The creator names the room and sets a member limit (cooperatively enforced; joiners see "room full"). Several rooms stay connected at once with unread counts; a saved-rooms list (name, last used) with Leave and Forget; rooms that were open reopen at start. The list is stored in the app data folder, encrypted with the OS keychain where available.
+- Short human codes are only allowed when explicitly chosen, with a warning.
+- Tests: 53 (invites, KDF, schema, auth, wrong secret, malformed and oversized messages, flooding, blocking, name and limit, room full, multiple rooms, saved rooms).
+- README: Security and Rooms sections, with the entropy of each invite type and the limits of the design.
+
 ## 0.2.0 — 2 Dec 2026
 
 The first working milestone on the `p2p-chess` branch.
