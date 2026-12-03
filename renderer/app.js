@@ -1,5 +1,5 @@
 /*
- * PearTalk — renderer application.
+ * PearUp — renderer application.
  *
  * Talks to the P2P worker through the window.app bridge (see preload.js).
  * Owns: join flow, chat UI, WebRTC mesh calls (signaling rides the worker's

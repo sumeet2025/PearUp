@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.6 — 3 Dec 2026
+
+The app is now named **PearUp** everywhere: the package, the window title, and the installers (`PearUp-Setup-…exe`, `PearUp-…AppImage`, `PearUp-….dmg`).
+
+- **Data folder.** Saved rooms, the device identity and bans now live in the PearUp profile (Windows `%APPDATA%\PearUp`, macOS `~/Library/Application Support/PearUp`, Linux `~/.config/PearUp`). On first launch, if that folder has no rooms or identity and a **PearTalk** folder does, I copy the old folder across and leave it in place as a backup. `npm run start:2` / `--storage` profiles are not moved.
+- **safeStorage.** On Windows the encryption key is in the copied `Local State` file, so the rooms stay readable. On macOS and Linux the key is in the OS keychain under the app name (`PearTalk Safe Storage` / libsecret `application=PearTalk`). After the copy, I start a short helper under the old name, decrypt `rooms.json` and `identity.json`, and write them again under PearUp. If that fails, the files are left unchanged.
+- Tests cover the copy (including skipping instance locks and leaving the old folder), refusing to overwrite a PearUp profile that already has data, and the re-encrypt path when the current key cannot read a PUENC1 file.
+
+
 ## 0.3.5 — 3 Dec 2026
 
 The first tag-triggered Release run failed because electron-builder tried to publish on its own (no `GH_TOKEN`). The `dist*` scripts and the workflows now pass `--publish never`; the workflow still attaches the installers to the GitHub Release.

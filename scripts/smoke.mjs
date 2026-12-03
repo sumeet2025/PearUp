@@ -1,6 +1,6 @@
-// Packaging smoke test: launch a built PearTalk and check the embedded Bare worker starts.
+// Packaging smoke test: launch a built PearUp and check the embedded Bare worker starts.
 //   node scripts/smoke.mjs <path-to-executable> [extra args...]
-// The app exits by itself once the worker reports `worker-ready` (PEARTALK_SMOKE=1);
+// The app exits by itself once the worker reports `worker-ready` (PEARUP_SMOKE=1; PEARTALK_SMOKE is also accepted);
 // that only happens after the worker has loaded hyperswarm, sodium and the other native addons.
 // On Linux run it under xvfb-run, and pass --no-sandbox (CI runners have no setuid sandbox).
 import { spawn } from 'node:child_process'
@@ -14,10 +14,10 @@ if (!exe) {
   process.exit(2)
 }
 
-const storage = mkdtempSync(join(tmpdir(), 'peartalk-smoke-'))
+const storage = mkdtempSync(join(tmpdir(), 'pearup-smoke-'))
 const timeoutMs = Number(process.env.SMOKE_TIMEOUT_MS || 90000)
 const child = spawn(exe, [...extra, '--storage', storage], {
-  env: { ...process.env, PEARTALK_SMOKE: '1' },
+  env: { ...process.env, PEARUP_SMOKE: '1', PEARTALK_SMOKE: '1' },
   stdio: ['ignore', 'pipe', 'pipe']
 })
 

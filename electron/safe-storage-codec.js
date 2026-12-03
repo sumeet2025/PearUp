@@ -40,7 +40,7 @@ function makeSafeStorageCodec (safeStorage, { asyncTimeoutMs = DEFAULT_ASYNC_TIM
         return Buffer.concat([MAGIC, asBuffer(out)])
       }
     } catch (err) {
-      console.error('[peartalk] async encrypt failed, trying sync:', err)
+      console.error('[pearup] async encrypt failed, trying sync:', err)
     }
     if (typeof safeStorage.encryptString === 'function' &&
         (typeof safeStorage.isEncryptionAvailable !== 'function' || safeStorage.isEncryptionAvailable())) {
@@ -65,7 +65,7 @@ function makeSafeStorageCodec (safeStorage, { asyncTimeoutMs = DEFAULT_ASYNC_TIM
       }
     } catch (err) {
       asyncErr = err
-      console.error('[peartalk] async decrypt failed, trying sync:', err)
+      console.error('[pearup] async decrypt failed, trying sync:', err)
     }
     if (typeof safeStorage.decryptString === 'function') {
       return safeStorage.decryptString(payload)
