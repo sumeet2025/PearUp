@@ -1,0 +1,21 @@
+name: debug-win
+on:
+  push:
+    branches: [release-builds]
+jobs:
+  d:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - shell: bash
+        run: |
+          node -v; npm -v
+          ls node_modules/.bin | grep -i electron-builder
+          echo "--- direct node"
+          node node_modules/electron-builder/cli.js --win --dir; echo "exit=$?"
+          ls dist || true
+          echo "--- electron-builder --version"
+          npx electron-builder --version; echo "exit=$?"
