@@ -325,3 +325,110 @@ test('a banned inviter\'s open invites stop working', () => {
   assert.ok(!st.nodes.has(late.id))
   assert.equal(activeNotes(st, 0).length, 0)
 })
+
+test('attribution: a join belongs to the member who signed the invite note, whoever relays it', () => {
+  const w = world()
+  const a = w.join(w.owner, 'A')
+  // the owner makes a note; A holds a copy and the joiner uses it with A's help
+  const { note, keys } = w.invite(w.owner)
+  const u = generateIdentity()
+  w.recs.push(makeJoin(u, w.room, note, keys, { nick: 'U', ts: w.tick() }))
+  let st = w.eval()
+  assert.equal(st.nodes.get(u.id).parent, w.owner.id)
+  // a join that points at A's own note with the owner's words does not verify (the key comes from the words)
+  const aNote = w.invite(a)
+  const v = generateIdentity()
+  w.recs.push(makeJoin(v, w.room, aNote.note, keys, { nick: 'V', ts: w.tick() }))
+  st = w.eval()
+  assert.equal(st.nodes.has(v.id), false, 'words of one invite cannot redeem another inviter\'s note')
+  // and a member can't file a join for someone else
+  const x = generateIdentity()
+  const j = makeJoin(x, w.room, note, keys, { nick: 'X', ts: w.tick() })
+  assert.equal(acceptRecord({ b: { ...j.b, by: a.id }, s: j.s }, w.room), null)
+})
+
+test('inviters judge reports about their own branch; the owner or an admin can overrule', () => {
+  const w = world()
+  const adm = w.join(w.owner, 'Adm')
+  w.add(w.owner, 'role', { target: adm.id, role: 'admin' })
+  const a = w.join(w.owner, 'A') // A -> B -> S
+  const b = w.join(a, 'B')
+  const s = w.join(b, 'S')
+  const stranger = w.join(w.owner, 'Stranger')
+  const rep = (by, uid) => w.add(by, 'report', { target: s.id, uid, reason: 'spam' })
+  const r1 = rep(stranger, 'm1')
+  const id1 = recordId(r1.b)
+  let st = w.eval()
+  // who may mark it "not spam": the inviter chain (B, A) and staff, nobody else
+  const may = (who) => !!treeView(st, who.id).reports.find((r) => r.id === id1)?.canDismiss
+  assert.equal(may(b), true)
+  assert.equal(may(a), true, 'the chain above, not only the direct inviter')
+  assert.equal(may(adm), true)
+  assert.equal(may(w.owner), true)
+  assert.equal(may(stranger), false)
+  assert.equal(may(s), false)
+  // B dismisses: logged, shown, counted - but the reporter is not penalised yet
+  w.add(b, 'dismiss', { report: id1 })
+  st = w.eval()
+  assert.equal(st.reports.get(id1).dismissed.by, b.id)
+  assert.equal(st.reports.get(id1).dismissed.staff, false)
+  let c = counters(st)
+  assert.equal(c.per.get(b.id).dismissals, 1)
+  assert.equal(c.per.get(stranger.id).falseReports, 0, 'an inviter alone cannot make a false report count')
+  // staff are told so they can look it over
+  assert.ok(alertsFor(st, adm.id).some((r) => r.id === id1))
+  assert.ok(treeView(st, adm.id).reports.find((r) => r.id === id1).review)
+  assert.ok(!alertsFor(st, a.id).some((r) => r.id === id1), 'the chain is not alerted about a closed report')
+  // the stranger dismissing others or non-chain members can't touch it; A can't re-dismiss
+  w.add(a, 'dismiss', { report: id1 })
+  assert.equal(w.eval().reports.get(id1).dismissed.by, b.id)
+  // an admin overrules: the report is open again and now only staff can close it
+  const re = w.add(adm, 'reopen', { report: id1 })
+  st = w.eval()
+  assert.equal(st.reports.get(id1).dismissed, null)
+  assert.equal(st.reports.get(id1).locked, true)
+  assert.equal(counters(st).per.get(b.id).overruled, 1)
+  w.add(b, 'dismiss', { report: id1 }) // B tries to shield S again
+  assert.equal(w.eval().reports.get(id1).dismissed, null, 'a reopened report can only be closed by the owner or an admin')
+  // B removes S for spam (an inviter may remove people in their own branch): S is a confirmed spammer
+  w.add(b, 'prune', { target: s.id, branch: false, spam: true, keep: [] })
+  st = w.eval()
+  assert.equal(isBannedIn(st, s.id), true)
+  assert.equal(counters(st).per.get(s.id).confirmed, true)
+  assert.equal(re.b.t, 'reopen')
+})
+
+test('an inviter\'s "not spam" counts as a false report only when staff agree; reopening takes it back', () => {
+  const w = world()
+  const adm = w.join(w.owner, 'Adm')
+  w.add(w.owner, 'role', { target: adm.id, role: 'admin' })
+  const a = w.join(w.owner, 'A')
+  const s = w.join(a, 'S')
+  const rep = w.join(w.owner, 'Rep')
+  const ids = []
+  for (let i = 0; i < 3; i++) {
+    const r = w.add(rep, 'report', { target: s.id, uid: 'm' + i, reason: 'spam' })
+    ids.push(recordId(r.b))
+    w.add(a, 'dismiss', { report: ids[i] })
+  }
+  let st = w.eval()
+  assert.equal(canReport(st, rep.id), true, 'three inviter dismissals alone do not silence the reporter')
+  // staff agree with all three: now they are false reports (default limit 3)
+  for (const id of ids) w.add(adm, 'dismiss', { report: id })
+  st = w.eval()
+  assert.equal(st.reports.get(ids[0]).dismissed.staff, true)
+  assert.equal(st.reports.get(ids[0]).dismissed.first, a.id, 'the inviter stays on the record')
+  assert.equal(canReport(st, rep.id), false)
+  assert.equal(counters(st).per.get(rep.id).falseReports, 3)
+  // only the owner can overturn a decision by staff
+  w.add(adm, 'reopen', { report: ids[0] })
+  assert.equal(w.eval().reports.get(ids[0]).dismissed.staff, true, 'an admin cannot reopen staff decisions')
+  w.add(w.owner, 'reopen', { report: ids[0] })
+  st = w.eval()
+  assert.equal(st.reports.get(ids[0]).dismissed, null)
+  assert.equal(canReport(st, rep.id), true, 'the penalty goes away with the reopened report')
+  // members outside the chain can't dismiss at all
+  const other = w.join(w.owner, 'Other')
+  w.add(other, 'dismiss', { report: ids[0] })
+  assert.equal(w.eval().reports.get(ids[0]).dismissed, null)
+})
