@@ -73,8 +73,11 @@ function switchTab (tab) {
   S.tab = tab
   $('tab-chat').classList.toggle('tab-active', tab === 'chat')
   $('tab-game').classList.toggle('tab-active', tab === 'game')
+  $('tab-tree').classList.toggle('tab-active', tab === 'tree')
   $('chat-panel').classList.toggle('hidden', tab !== 'chat')
   $('game-panel').classList.toggle('hidden', tab !== 'game')
+  $('tree-panel').classList.toggle('hidden', tab !== 'tree')
+  if (tab === 'tree') renderTree()
   if (tab === 'chat') {
     S.unreadChat = 0
     renderTabBadges()
@@ -109,7 +112,7 @@ function ensureRoom (id) {
     R = {
       id, name: '', max: null, owner: false, kind: 'invite', mode: 'standard', invite: '',
       selfId: null, joined: false, connecting: false, peerCount: 0, offlineCount: 0, unread: 0,
-      ownerKey: '', iAmOwner: false, bans: [],
+      ownerKey: '', iAmOwner: false, bans: [], tree: null, treeData: null, lastInvite: null,
       peers: [], chat: [], blocked: [], call: [], game: null, chess: null
     }
     S.rooms.set(id, R)
@@ -162,7 +165,8 @@ function doCreate () {
   window.app.send({
     cmd: 'create', nick, name,
     max: Number($('create-max').value),
-    strength: $('create-strength').value
+    strength: $('create-strength').value,
+    type: $('create-type').value === 'words' ? 'words' : 'tree'
   })
 }
 
@@ -190,14 +194,14 @@ function openSaved (rec, { activate = true } = {}) {
   setJoinStatus(`Opening ${rec.name || 'room'}…`)
   window.app.send({
     cmd: 'join', nick,
-    ...(rec.kind === 'short' ? { code: rec.invite, allowShort: true } : { invite: rec.invite }),
+    ...(rec.kind === 'tree' ? { tree: rec.tree } : rec.kind === 'short' ? { code: rec.invite, allowShort: true } : { invite: rec.invite }),
     owner: rec.owner, name: rec.name, max: rec.max, blocked: rec.blocked,
     ownerKey: rec.ownerKey || undefined, bans: rec.bans || undefined
   })
 }
 
 function forgetRoom (rec) {
-  if (!confirm(`Forget "${rec.name || rec.id}"? You'll need the invite words to join it again.`)) return
+  if (!confirm(`Forget "${rec.name || rec.id}"? You'll need ${rec.kind === 'tree' ? 'a new invite' : 'the invite words'} to join it again.`)) return
   if (S.rooms.has(rec.id)) send({ cmd: 'leave', room: rec.id })
   window.app.rooms('forget', rec.id).then(refreshSaved)
 }
@@ -223,7 +227,7 @@ function renderSaved () {
     const sub = document.createElement('div')
     sub.className = 'sub'
     sub.textContent = (live ? 'connected' : 'last used ' + fmtAgo(rec.lastUsed)) +
-      (rec.max ? ` · up to ${rec.max}` : '') + (rec.kind === 'short' ? ' · short code' : rec.mode === 'high' ? ' · 12 words' : '')
+      (rec.max ? ` · up to ${rec.max}` : '') + (rec.kind === 'tree' ? ' · personal invites' : rec.kind === 'short' ? ' · short code' : rec.mode === 'high' ? ' · 12 words' : '')
     left.appendChild(nm)
     left.appendChild(sub)
     li.appendChild(left)
@@ -336,6 +340,8 @@ function activateRoom (id) {
     else renderChess()
     renderBlocked()
     renderOwnerBox()
+    renderTreeTab()
+    if (S.tab === 'tree' && R.kind !== 'tree') switchTab('chat')
     send({ cmd: 'state', room: id })
   }
   R.unread = 0
@@ -397,6 +403,7 @@ function onRoomEvent (R, msg) {
       Object.assign(R, { name: msg.name || R.name, max: msg.max || R.max, owner: !!msg.owner, kind: msg.kind, mode: msg.mode, invite: msg.invite })
       R.ownerKey = msg.ownerKey || R.ownerKey
       R.iAmOwner = !!msg.iAmOwner
+      R.treeData = msg.tree || null
       saveOpened(R)
       restoreSaved(R)
       const want = S.pendingActivate
@@ -423,7 +430,7 @@ function onRoomEvent (R, msg) {
     case 'room-meta':
       if (msg.name) R.name = msg.name
       if (msg.max) R.max = msg.max
-      if (R.invite) window.app.rooms('setMeta', { id: R.id, name: R.name, max: R.max }).then(refreshSaved)
+      if (persistable(R)) window.app.rooms('setMeta', { id: R.id, name: R.name, max: R.max }).then(refreshSaved)
       if (isActive) updateHeader()
       renderRoomsStrip()
       break
@@ -454,7 +461,7 @@ function onRoomEvent (R, msg) {
       break
     case 'blocked':
       R.blocked = msg.list || []
-      if (R.invite) window.app.rooms('setBlocked', { id: R.id, list: R.blocked })
+      if (persistable(R)) window.app.rooms('setBlocked', { id: R.id, list: R.blocked })
       if (isActive) renderBlocked()
       break
     case 'bans':
@@ -463,7 +470,7 @@ function onRoomEvent (R, msg) {
       break
     case 'room-state':
       // remember the pinned owner key and the owner's signed ban list for this room
-      if (R.invite) window.app.rooms('setOwnership', { id: R.id, ownerKey: msg.ownerKey || '', bans: msg.bans || null })
+      if (persistable(R)) window.app.rooms('setOwnership', { id: R.id, ownerKey: msg.ownerKey || '', bans: msg.bans || null })
       break
     case 'removed':
       if (S.freshRooms.has(R.id)) window.app.rooms('forget', R.id).then(refreshSaved)
@@ -483,9 +490,26 @@ function onRoomEvent (R, msg) {
       break
     }
     case 'room-rotating':
-      // the owner changed the room words: follow to the new room
-      if (isActive) S.pendingActivate = msg.to
-      toast(`The owner changed the words of ${roomTitle(R)}. Moving to the new room…`)
+      // the owner changed the room words (or the room moved to personal invites): follow
+      if (isActive || msg.reason === 'admitted') S.pendingActivate = msg.to
+      if (msg.reason === 'admitted') setJoinStatus('Invite accepted. Opening the room…')
+      else if (msg.reason === 'upgraded') toast(`${roomTitle(R)} now uses personal invites. Moving over…`)
+      else toast(`The owner changed the words of ${roomTitle(R)}. Moving to the new room…`)
+      break
+    case 'tree':
+      R.tree = msg.view
+      if (isActive) { renderTree(); renderTreeTab(); renderPeers(); renderOwnerBox() }
+      break
+    case 'tree-save':
+      R.treeData = msg.tree
+      window.app.rooms('setTree', { id: R.id, tree: msg.tree })
+      break
+    case 'tree-rekey':
+      if (isActive) sysLine('🔑 The room key changed. Removed members can no longer reach the room.')
+      break
+    case 'invite-created':
+      R.lastInvite = msg
+      if (isActive) { openInvite(); renderTree() }
       break
     case 'room-closed':
       closedRoom(R, msg)
@@ -510,6 +534,8 @@ function securityText (msg, R) {
     'bad-bans': 'A ban list that was not signed by the room owner was ignored.',
     'bad-rotate': 'A key-change notice that was not signed by the room owner was ignored.',
     'owner-conflict': 'A device claimed to be the room owner; this device keeps the owner it already knows.',
+    'invite-guess-lock': 'Too many wrong invite attempts. This device stops answering invites for 10 minutes.',
+    'bad-gate': 'A device answered your invite for a different room and was ignored.',
     'handler-error': 'A bad message was ignored.'
   }
   return `${roomTitle(R)}: ${t[msg.kind] || 'A suspicious message was blocked.'}`
@@ -525,13 +551,19 @@ function restoreSaved (R) {
   }
 }
 
+function persistable (R) {
+  return !!(R && (R.invite || R.kind === 'tree'))
+}
+
 async function saveOpened (R) {
-  if (!R.invite) return
+  if (!persistable(R)) return
+  if (R.kind === 'tree' && !R.treeData) return
   const known = S.saved.find((r) => r.id === R.id)
   if (!known) S.freshRooms.add(R.id)
   await window.app.rooms('upsert', {
     id: R.id, name: R.name, invite: R.invite, kind: R.kind, mode: R.mode,
-    max: R.max, owner: R.owner, open: true, lastUsed: Date.now()
+    max: R.max, owner: R.owner, open: true, lastUsed: Date.now(),
+    ...(R.kind === 'tree' ? { tree: R.treeData } : {})
   })
   await window.app.rooms('setOpen', { id: R.id, open: true })
   refreshSaved()
@@ -542,7 +574,7 @@ function closedRoom (R, msg) {
   R.joined = false
   R.connecting = false
   S.rooms.delete(R.id)
-  if (msg.reason === 'rotated') {
+  if (msg.reason === 'rotated' || msg.reason === 'upgraded' || msg.reason === 'admitted') {
     // the old words are retired: drop the old entry (the new room is saved when it opens)
     window.app.rooms('forget', R.id).then(refreshSaved)
   } else if (msg.reason !== 'shutdown') {
@@ -607,7 +639,14 @@ function resetLocalState () {
 /* ------------------------------------------------------------ invite modal */
 async function openInvite () {
   const R = activeRoom()
-  if (!R || !R.invite) return
+  if (!R) return
+  if (R.kind === 'tree') {
+    if (!R.lastInvite) { switchTab('tree'); return toast('Create a personal invite in the Invite tree tab.') }
+    S.modalInvite = { phrase: R.lastInvite.phrase, link: R.lastInvite.link }
+  } else {
+    if (!R.invite) return
+    S.modalInvite = { phrase: R.invite, link: 'pearup://join/' + R.invite.split(' ').join('-') }
+  }
   $('invite-title').textContent = 'Invite to ' + roomTitle(R)
   const grid = $('invite-words')
   grid.innerHTML = ''
@@ -622,8 +661,9 @@ async function openInvite () {
     $('invite-save-qr').classList.add('hidden')
     $('invite-copy-link').classList.add('hidden')
   } else {
-    const words = R.invite.split(' ')
-    $('invite-sub').textContent = `${words.length} words · ${words.length === 12 ? 128 : 66} bits of randomness`
+    const words = S.modalInvite.phrase.split(' ')
+    $('invite-sub').textContent = `${words.length} words · ${words.length === 12 ? 128 : 66} bits of randomness` +
+      (R.kind === 'tree' ? ` · personal invite, works once, valid until ${new Date(R.lastInvite.exp).toLocaleString()}` : '')
     grid.className = 'invite-grid mb-3' + (words.length === 12 ? ' words12' : '')
     words.forEach((w, i) => {
       const d = document.createElement('div')
@@ -639,7 +679,7 @@ async function openInvite () {
     })
     $('invite-copy-link').classList.remove('hidden')
     $('invite-save-qr').classList.remove('hidden')
-    const link = 'pearup://join/' + words.join('-')
+    const link = S.modalInvite.link
     $('invite-link').textContent = link
     const qr = await window.app.inviteQr(link)
     $('invite-qr-box').classList.toggle('hidden', !qr)
@@ -781,9 +821,14 @@ function renderOwnerBox () {
   const R = activeRoom()
   const box = $('owner-box')
   if (!box) return
-  const show = !!(R && R.joined && R.iAmOwner)
+  const staff = !!(R && R.tree && (R.tree.myRole === 'owner' || R.tree.myRole === 'admin'))
+  const show = !!(R && R.joined && (R.iAmOwner || staff))
   box.classList.toggle('hidden', !show)
   if (!show) return
+  const isTree = R.kind === 'tree'
+  $('btn-rotate').textContent = isTree ? '🔑 New room key' : '🔑 Kick & rotate words'
+  $('btn-rotate').title = isTree ? 'Give everyone who is not removed a new hidden room key' : 'New room words for everyone who is not banned'
+  $('btn-upgrade').classList.toggle('hidden', !(R.iAmOwner && (R.kind === 'invite' || R.kind === 'short')))
   const list = R.bans || []
   $('ban-title').textContent = list.length ? `Banned from this room (${list.length})` : 'Nobody is banned'
   const ul = $('ban-list')
@@ -806,9 +851,250 @@ function renderOwnerBox () {
 
 function rotateWords () {
   const R = activeRoom()
-  if (!R || !R.iAmOwner) return
+  if (!R) return
+  if (R.kind === 'tree') {
+    if (!confirm('Give every member who is not removed a new hidden room key?\n\nNobody has to re-share anything. Removed members, and anyone holding only the old key, can no longer reach the room.')) return
+    return send({ cmd: 'rekey' })
+  }
+  if (!R.iAmOwner) return
   if (!confirm('Kick and rotate: create NEW room words?\n\nEveryone connected who is not banned is moved to the new words automatically. Anyone who is offline now, or who has only the old words, can no longer join. Do this when a banned person may come back with a new identity.')) return
   send({ cmd: 'rotate-words' })
+}
+
+/* ------------------------------------------------------------- invite tree */
+function upgradeRoom () {
+  const R = activeRoom()
+  if (!R || !R.iAmOwner) return
+  if (!confirm('Upgrade this room to personal invites?\n\nEveryone online now moves over automatically and keeps their place, listed as invited by you. From then on every member gets their own one-time invites, and the room keeps a signed record of who invited whom.\n\nMembers who are offline now move over the next time they open the room, as long as someone who already moved is online. Everyone needs PearUp 0.4.0 or newer. The old words stop working for new people.')) return
+  send({ cmd: 'upgrade-room' })
+}
+
+function createTreeInvite (mode) {
+  const ttl = Number($('tree-ttl').value)
+  send({ cmd: 'invite-create', mode, ttl })
+}
+
+function savePolicy () {
+  send({
+    cmd: 'tree-policy',
+    quota: Number($('pol-quota').value),
+    spamRevoke: Number($('pol-revoke').value),
+    spamRemove: Number($('pol-remove').value),
+    falseReports: Number($('pol-false').value)
+  })
+}
+
+function renderTreeTab () {
+  const R = activeRoom()
+  const isTree = !!(R && R.kind === 'tree')
+  $('tab-tree').classList.toggle('hidden', !isTree)
+  const n = isTree && R.tree ? R.tree.alerts.length : 0
+  $('tree-dot').classList.toggle('hidden', n === 0)
+  $('tree-dot').textContent = String(n)
+}
+
+function treeNick (v, ipk) {
+  const n = v.nodes.find((x) => x.ipk === ipk)
+  if (n && n.nick) return n.nick
+  const live = (S.peers || []).find((p) => p.ident === ipk && p.nick)
+  return live ? live.nick : ipk.slice(0, 8)
+}
+
+function el (tag, cls, text) {
+  const e = document.createElement(tag)
+  if (cls) e.className = cls
+  if (text != null) e.textContent = text
+  return e
+}
+
+function actBtn (label, title, fn, danger = false) {
+  const b = el('button', 'mini-btn' + (danger ? ' danger' : ''), label)
+  b.title = title
+  b.onclick = fn
+  return b
+}
+
+function descendants (v, ipk) {
+  const out = []
+  const walk = (p) => { for (const n of v.nodes) if (n.parent === p) { out.push(n); walk(n.ipk) } }
+  walk(ipk)
+  return out
+}
+
+// Remove one member, or their whole branch (optionally keeping some people).
+function pruneDialog (node, branch) {
+  const R = activeRoom()
+  if (!R || !R.tree) return
+  const v = R.tree
+  const name = node.nick || node.ipk.slice(0, 8)
+  let keep = []
+  if (branch) {
+    const ds = descendants(v, node.ipk).filter((d) => !d.banned)
+    if (ds.length) {
+      const list = ds.map((d, i) => `${i + 1}. ${d.nick || d.ipk.slice(0, 8)} (invited by ${treeNick(v, d.parent)})`).join('\n')
+      const ans = prompt(`Remove ${name} and everyone they brought in?\n\n${list}\n\nTo keep some of them, type their numbers (for example 1,3). Leave empty to remove everyone.`, '')
+      if (ans === null) return
+      keep = ans.split(/[\s,]+/).map((x) => ds[Number(x) - 1]).filter(Boolean).map((d) => d.ipk)
+    } else if (!confirm(`Remove ${name} from the room? Nobody is under them.`)) return
+  } else if (!confirm(`Remove ${name} from this room for everyone?\n\nThe people they invited stay. Everyone else moves to a new hidden room key automatically.`)) return
+  const spam = confirm(`Was ${name} removed for spam?\n\nOK = yes, count it as a confirmed spammer (this counts against whoever invited them). Cancel = no, remove without counting it as spam.`)
+  send({ cmd: 'tree-prune', target: node.ipk, branch, keep, spam })
+}
+
+function renderTree () {
+  const R = activeRoom()
+  if (!R || R.kind !== 'tree' || !R.tree || S.tab !== 'tree') return
+  const v = R.tree
+  const staff = v.myRole === 'owner' || v.myRole === 'admin'
+  const roleText = { owner: 'the owner 👑', admin: 'an admin 🛡️', member: 'a member' }[v.myRole] || 'not in the tree yet'
+  $('tree-me').textContent = `You are ${roleText}. ` +
+    (v.canInvite ? (v.invitesLeft < 0 ? 'You can invite people.' : `You have ${v.invitesLeft} invite${v.invitesLeft === 1 ? '' : 's'} left.`) : "You can't invite people right now.") +
+    (v.canReport ? '' : " You can't report spam right now.")
+  $('tree-invite-6').disabled = !v.canInvite
+  $('tree-invite-12').disabled = !v.canInvite
+
+  // my invites
+  const mine = $('tree-my-invites')
+  mine.innerHTML = ''
+  for (const inv of v.invites.filter((i) => i.by === v.me).slice(-10).reverse()) {
+    const li = el('li', 'flex items-center gap-2 text-slate-400')
+    const st = inv.status === 'used' ? `used by ${treeNick(v, inv.usedBy)}` : inv.status === 'open' ? `open until ${new Date(inv.exp).toLocaleString()}` : inv.status
+    li.appendChild(el('span', 'flex-1', `${inv.mode === 'high' ? '12' : '6'}-word invite · ${st}`))
+    if (inv.status === 'open') {
+      if (R.lastInvite && R.lastInvite.id === inv.id) li.appendChild(actBtn('Show', 'Show the words and QR code again', openInvite))
+      li.appendChild(actBtn('Cancel', 'Cancel this invite', () => send({ cmd: 'invite-cancel', id: inv.id })))
+    }
+    mine.appendChild(li)
+  }
+
+  // spam reports (alerts first)
+  const rank = (r) => (!r.dismissed ? 0 : r.review ? 1 : 2)
+  const reports = v.reports.slice().sort((a, b) => rank(a) - rank(b) || b.ts - a.ts)
+  $('tree-mod-box').classList.toggle('hidden', reports.length === 0)
+  const ru = $('tree-reports')
+  ru.innerHTML = ''
+  for (const r of reports.slice(0, 50)) {
+    const target = v.nodes.find((n) => n.ipk === r.target)
+    const removed = target && target.banned
+    const li = el('li', 'report-row' + (r.dismissed || removed ? ' done' : ''))
+    li.appendChild(el('div', '', `🚩 ${treeNick(v, r.by)} reported ${treeNick(v, r.target)}${r.text ? `: "${r.text}"` : ''}`))
+    const dm = r.dismissed
+    const dmWho = dm ? treeNick(v, dm.by) : ''
+    const meta = dm
+      ? (dm.staff ? `not spam, decided by ${dmWho}${dm.first ? ` (after ${treeNick(v, dm.first)})` : ''}` : `marked not spam by ${dmWho}, the person who invited them${r.review ? ' · waiting for the owner or an admin to look' : ''}`)
+      : removed ? 'removed'
+        : `open · ${fmtAgo(r.ts)}${target && target.parent ? ` · invited by ${treeNick(v, target.parent)}` : ''}${r.overruled ? ` · reopened by ${treeNick(v, r.overruled.by)} (${treeNick(v, r.overruled.inviter)} had marked it not spam)` : ''}`
+    li.appendChild(el('div', 'tree-meta', meta))
+    if (!removed) {
+      const acts = el('div', 'tree-acts')
+      if (!dm && target && target.canAct) {
+        acts.appendChild(actBtn('Remove for spam', 'Remove them and count a confirmed spammer', () => { if (confirm(`Remove ${treeNick(v, r.target)} as a confirmed spammer?`)) send({ cmd: 'tree-prune', target: r.target, branch: false, spam: true, keep: [] }) }, true))
+        acts.appendChild(actBtn('Remove branch…', 'Remove them and the people they invited', () => pruneDialog(target, true), true))
+      }
+      if (r.canDismiss) acts.appendChild(actBtn(dm ? 'Agree: not spam' : 'Not spam', staff ? 'Dismiss the report. It counts as a false report for the reporter.' : 'Dismiss the report. The owner and admins are told and can reopen it.', () => send({ cmd: 'tree-dismiss', report: r.id })))
+      if (r.canReopen) acts.appendChild(actBtn('Reopen', 'Put the report back as open. Only the owner or an admin can dismiss it after that.', () => send({ cmd: 'tree-reopen', report: r.id })))
+      if (acts.childNodes.length) li.appendChild(acts)
+    }
+    ru.appendChild(li)
+  }
+
+  // the tree map
+  const byParent = new Map()
+  for (const n of v.nodes) {
+    const k = n.parent || ''
+    if (!byParent.has(k)) byParent.set(k, [])
+    byParent.get(k).push(n)
+  }
+  const autoOf = (ipk) => v.auto.filter((a) => a.target === ipk)
+  const renderNode = (n, depth) => {
+    const li = el('li', 'tree-node')
+    const row = el('div', 'tree-row' + (n.banned ? ' banned' : ''))
+    row.appendChild(el('span', n.online ? 'dot-on' : 'dot-off'))
+    row.appendChild(el('span', 'nm', n.nick || n.ipk.slice(0, 8)))
+    if (n.ipk === v.me) row.appendChild(el('span', 'badge', 'you'))
+    if (n.role === 'owner') row.appendChild(el('span', 'badge badge-host', '👑 owner'))
+    if (n.role === 'admin') row.appendChild(el('span', 'badge badge-admin', '🛡️ admin'))
+    if (n.banned) row.appendChild(el('span', 'badge badge-removed', n.autoRemoved && !n.removedBy.length ? 'removed automatically' : 'removed'))
+    if (n.via === 'legacy') row.appendChild(el('span', 'badge', 'from the old room'))
+    li.appendChild(row)
+    const notes = []
+    for (const p of n.removedBy) notes.push(`removed by ${treeNick(v, p.by)}${p.spam ? ' for spam' : ''}${p.branch && p.target !== n.ipk ? ` (with ${treeNick(v, p.target)}'s branch)` : ''} · ${fmtAgo(p.ts)}`)
+    for (const a of autoOf(n.ipk)) {
+      if (a.kind === 'remove') notes.push(`automatically removed: invited ${a.count} confirmed spammers`)
+      if (a.kind === 'invite') notes.push(`automatically lost invite rights: invited ${a.count} confirmed spammers`)
+      if (a.kind === 'report') notes.push(`can't report any more: ${a.count} reports dismissed as not spam`)
+    }
+    if (n.rightsRevoked) notes.push('invite rights taken away')
+    if (n.overrides.length) notes.push('owner undid: ' + n.overrides.map((w) => ({ invite: 'lost invites', remove: 'automatic removal', report: 'reporting ban' })[w]).join(', '))
+    if (notes.length) li.appendChild(el('div', 'tree-meta', notes.join(' · ')))
+    if (n.counts) {
+      const c = n.counts
+      const b = n.branch
+      const parts = []
+      if (c.reports) parts.push(`${c.reports} spam report${c.reports === 1 ? '' : 's'} (${c.reportsOpen} open)`)
+      if (c.confirmed) parts.push('confirmed spammer')
+      if (c.spammersInvited) parts.push(`invited ${c.spammersInvited} confirmed spammer${c.spammersInvited === 1 ? '' : 's'}`)
+      if (c.falseReports) parts.push(`${c.falseReports} false report${c.falseReports === 1 ? '' : 's'}`)
+      if (c.dismissals) parts.push(`marked ${c.dismissals} report${c.dismissals === 1 ? '' : 's'} not spam${c.overruled ? ` (${c.overruled} reopened)` : ''}`)
+      if (b && b.size > 1) parts.push(`branch: ${b.size} people, ${b.reports} reports, ${b.confirmed} confirmed, ${b.removed} removed`)
+      if (parts.length) li.appendChild(el('div', 'tree-counts', parts.join(' · ')))
+    }
+    const acts = el('div', 'tree-acts')
+    if (n.canAct && !n.banned) {
+      acts.appendChild(actBtn('Remove', 'Remove this member for everyone', () => pruneDialog(n, false), true))
+      if (byParent.has(n.ipk)) acts.appendChild(actBtn('Remove branch…', 'Remove this member and the people they invited', () => pruneDialog(n, true), true))
+      acts.appendChild(n.rightsRevoked
+        ? actBtn('Allow invites', 'Give back invite rights', () => send({ cmd: 'tree-rights', target: n.ipk, invite: true }))
+        : actBtn('Stop invites', 'Take away invite rights without removing them', () => send({ cmd: 'tree-rights', target: n.ipk, invite: false })))
+    }
+    // open reports about this member: the people who invited them (and staff) can judge them right here
+    const openReps = v.reports.filter((r) => r.target === n.ipk && !r.dismissed)
+    if (openReps.length && !n.banned) {
+      if (n.canAct) acts.appendChild(actBtn('Remove for spam', 'Remove them and count a confirmed spammer', () => { if (confirm(`Remove ${n.nick || 'this member'} as a confirmed spammer?`)) send({ cmd: 'tree-prune', target: n.ipk, branch: false, spam: true, keep: [] }) }, true))
+      const judge = openReps.filter((r) => r.canDismiss)
+      if (judge.length) acts.appendChild(actBtn(`Not spam${judge.length > 1 ? ` (${judge.length})` : ''}`, 'Dismiss the report' + (judge.length > 1 ? 's' : '') + (staff ? '. It counts as a false report for the reporter.' : '. The owner and admins are told and can reopen it.'), () => { for (const r of judge) send({ cmd: 'tree-dismiss', report: r.id }) }))
+    }
+    if (v.myRole === 'owner' && n.role !== 'owner' && !n.banned) {
+      acts.appendChild(n.role === 'admin'
+        ? actBtn('Remove admin', 'Take away the admin role', () => send({ cmd: 'tree-role', target: n.ipk, role: 'member' }))
+        : actBtn('Make admin', 'Admins can remove any branch and dismiss reports', () => send({ cmd: 'tree-role', target: n.ipk, role: 'admin' })))
+    }
+    if (v.myRole === 'owner') {
+      for (const p of n.removedBy) if (p.target === n.ipk) acts.appendChild(actBtn('Undo removal', 'Let them (and anyone removed with them) back in', () => send({ cmd: 'tree-unprune', prune: p.prune })))
+      for (const a of autoOf(n.ipk)) acts.appendChild(actBtn({ remove: 'Undo auto-removal', invite: 'Give back invites', report: 'Allow reports' }[a.kind], 'Undo this automatic action', () => send({ cmd: 'tree-override', target: n.ipk, what: a.kind })))
+    }
+    if (v.canReport && n.ipk !== v.me && !n.banned && n.role !== 'owner') acts.appendChild(actBtn('🚩', 'Report this member as spam', () => { if (confirm(`Report ${n.nick || 'this member'} as spam?`)) send({ cmd: 'tree-report', target: n.ipk, reason: 'spam' }) }))
+    if (acts.childNodes.length) li.appendChild(acts)
+    const kids = byParent.get(n.ipk) || []
+    if (kids.length && depth < 40) {
+      const ul = el('ul', 'tree-children')
+      for (const k of kids.sort((a, b) => a.ts - b.ts)) ul.appendChild(renderNode(k, depth + 1))
+      li.appendChild(ul)
+    }
+    return li
+  }
+  const map = $('tree-map')
+  map.innerHTML = ''
+  for (const root of byParent.get('') || []) map.appendChild(renderNode(root, 0))
+
+  // owner settings
+  $('tree-policy-box').classList.toggle('hidden', v.myRole !== 'owner')
+  if (v.myRole === 'owner' && !$('tree-policy-box').contains(document.activeElement)) {
+    $('pol-quota').value = v.policy.quota
+    $('pol-revoke').value = v.policy.spamRevoke
+    $('pol-remove').value = v.policy.spamRemove
+    $('pol-false').value = v.policy.falseReports
+  }
+
+  // log
+  const words = { genesis: 'created the room', invite: 'made an invite', cancel: 'cancelled an invite', join: 'joined', adopt: 'moved over from the old room', role: 'changed a role', rights: 'changed invite rights', prune: 'removed', unprune: 'undid a removal', report: 'reported', dismiss: 'dismissed a report', override: 'undid an automatic action', policy: 'changed the room settings' }
+  const lu = $('tree-log')
+  lu.innerHTML = ''
+  for (const e of v.log.slice(-60).reverse()) {
+    const t = e.t === 'adopt' ? `${treeNick(v, e.target)} ${words.adopt}` : `${treeNick(v, e.by)} ${words[e.t] || e.t}${e.target && e.t !== 'adopt' ? ' ' + treeNick(v, e.target) : ''}`
+    lu.appendChild(el('li', '', `${new Date(e.ts).toLocaleString()} · ${t}`))
+  }
+  for (const a of v.auto) lu.appendChild(el('li', 'text-amber-300/80', `automatic: ${treeNick(v, a.target)} ${a.kind === 'remove' ? 'removed' : a.kind === 'invite' ? 'lost invite rights' : 'can no longer report'}`))
 }
 
 /* ------------------------------------------------------------------ peers */
@@ -851,6 +1137,19 @@ function renderPeers () {
       b.textContent = '👑 owner'
       badges.appendChild(b)
     }
+    if (p.role === 'admin') {
+      const b = document.createElement('span')
+      b.className = 'badge badge-admin'
+      b.textContent = '🛡️ admin'
+      badges.appendChild(b)
+    }
+    if (p.inTree === false && p.ident) {
+      const b = document.createElement('span')
+      b.className = 'badge badge-removed'
+      b.textContent = 'not in the tree'
+      b.title = 'This device has the room key but no invite record. The owner or an admin can remove it.'
+      badges.appendChild(b)
+    }
     if (S.game && S.game.host === p.id && ['waiting', 'question', 'reveal', 'final'].includes(S.game.phase)) {
       const b = document.createElement('span')
       b.className = 'badge badge-host'
@@ -878,7 +1177,16 @@ function renderPeers () {
         }
       }
       li.appendChild(blk)
-      if (R_isOwner() && p.ident) {
+      const R = activeRoom()
+      const node = R && R.tree && p.ident ? R.tree.nodes.find((n) => n.ipk === p.ident) : null
+      if (node && node.canAct) {
+        const ban = document.createElement('button')
+        ban.className = 'block-btn mini-btn danger'
+        ban.textContent = '🔨'
+        ban.title = 'Remove from this room for everyone (you can also remove their whole branch in the Invite tree tab)'
+        ban.onclick = () => pruneDialog(node, false)
+        li.appendChild(ban)
+      } else if (R_isOwner() && p.ident && !(R && R.kind === 'tree')) {
         const ban = document.createElement('button')
         ban.className = 'block-btn mini-btn danger'
         ban.textContent = '🔨'
@@ -924,6 +1232,18 @@ function appendChat (msg) {
   const meta = document.createElement('div')
   meta.className = 'meta'
   meta.textContent = `${msg.self ? 'You' : msg.nick} · ${fmtTime(msg.ts)}`
+  const R = activeRoom()
+  if (!msg.self && R && R.kind === 'tree' && R.tree && R.tree.canReport) {
+    const rb = document.createElement('button')
+    rb.className = 'chat-report'
+    rb.textContent = '🚩'
+    rb.title = 'Report this message as spam'
+    rb.onclick = () => {
+      if (!confirm(`Report this message from ${msg.nick} as spam?\n\nThe admins and the people who invited ${msg.nick} will see your report. Reports that the owner or an admin dismisses as not spam count against you.`)) return
+      send({ cmd: 'tree-report', target: msg.from, uid: msg.id, text: String(msg.text).slice(0, 200), reason: 'spam' })
+    }
+    meta.appendChild(rb)
+  }
   const body = document.createElement('div')
   body.textContent = msg.text
   div.appendChild(meta)
@@ -1836,8 +2156,13 @@ function init () {
   $('btn-invite').onclick = openInvite
   $('invite-close').onclick = closeInvite
   $('invite-modal').addEventListener('click', (e) => { if (e.target === $('invite-modal')) closeInvite() })
-  $('invite-copy-words').onclick = () => { const R = activeRoom(); if (R) copyText(R.invite, 'Invite words copied.') }
-  $('invite-copy-link').onclick = () => { const R = activeRoom(); if (R) copyText('pearup://join/' + R.invite.split(' ').join('-'), 'Invite link copied.') }
+  $('invite-copy-words').onclick = () => { if (S.modalInvite) copyText(S.modalInvite.phrase, 'Invite words copied.') }
+  $('invite-copy-link').onclick = () => { if (S.modalInvite) copyText(S.modalInvite.link, 'Invite link copied.') }
+  $('btn-upgrade').onclick = upgradeRoom
+  $('tab-tree').onclick = () => switchTab('tree')
+  $('tree-invite-6').onclick = () => createTreeInvite('standard')
+  $('tree-invite-12').onclick = () => createTreeInvite('high')
+  $('pol-save').onclick = savePolicy
   $('invite-save-qr').onclick = saveQrPng
   $('btn-rotate').onclick = rotateWords
   document.addEventListener('keydown', (e) => {

@@ -1,7 +1,7 @@
 {
   "name": "pearup",
   "productName": "PearUp",
-  "version": "0.3.7",
+  "version": "0.4.0",
   "description": "P2P rooms with chat, calls and games — no server. Private word invites, Pear Runtime + Electron + Hyperswarm.",
   "license": "MIT",
   "author": "Sumeet (https://github.com/sumeet2025)",
