@@ -34,13 +34,13 @@ The in-app **About** dialog (button on the join screen and in the main header, a
 
 ## Versions
 
-This branch is **0.3.7**. See [CHANGELOG.md](CHANGELOG.md).
+This branch is **0.4.0**. See [CHANGELOG.md](CHANGELOG.md).
 
 Installed versions from `package-lock.json`:
 
 | Package | Version |
 |---|---|
-| PearUp | 0.3.7 |
+| PearUp | 0.4.0 |
 | electron | 45.6.0 |
 | pear-runtime | 1.4.0 |
 | bare-sidecar (embeds Bare 1.39.0) | 0.5.18 |
@@ -72,7 +72,8 @@ Automated tests and two Electron windows on a Linux local testnet; Sumeet also r
 - [x] **Real-internet test** — two Windows PCs on separate networks (one on a phone hotspot with a US VPN) connected P2P with no server; chat and video call worked
 - [x] Blitz Quiz (host-authoritative; kept from the original app)
 - [x] macOS, Linux, and Windows desktop (same Electron codebase). Holepunch/Hyperswarm/Bare run on all three, so a Windows player can join the same room as a Mac player
-- [x] `npm test` (72 tests) and an offline local-DHT flow (`npm run testnet`)
+- [x] **Personal invites and an invite tree** (0.4.0): any member invites with their own one-time words, a signed who-invited-whom tree, admins, branch removal with a key change, spam reports with alerts and counters, and automatic owner rules — see [Invite tree rooms](#invite-tree-rooms-040)
+- [x] `npm test` (123 tests) and an offline local-DHT flow (`npm run testnet`)
 
 ### What's on the way next
 
@@ -264,7 +265,7 @@ On Windows PowerShell the same commands work. Leave `npm run testnet` running wh
 npm test
 ```
 
-Covers topic derivation, two Hyperswarm peers discovering each other and chatting on a local HyperDHT testnet, room isolation, chess rules (illegal / out-of-turn / wrong ply / desync / promotion / mate / resign), a full chess game over the swarm including rejected bogus moves, and an end-to-end run through two real Bare workers.
+Covers topic derivation, two Hyperswarm peers discovering each other and chatting on a local HyperDHT testnet, room isolation, chess rules (illegal / out-of-turn / wrong ply / desync / promotion / mate / resign), a full chess game over the swarm including rejected bogus moves, an end-to-end run through two real Bare workers, and the invite tree (signatures, tree checks, removal permissions, single use and expiry, key change without the removed branch, members reached through another member, spam reports, counters, automatic rules, false reports, undo, wrong-guess limits and the legacy upgrade).
 
 ## How to play chess
 
@@ -382,7 +383,7 @@ Hyperswarm's connection keys change every time a room is opened, so they can't r
 - **The owner** is the identity that created the room. Its public key is shared with everyone in the hello message after the handshake, and each member **pins the first owner key it sees** for that room (saved with the room). Only that key can sign bans and key changes.
 - The owner bans a device from the participants list (🔨). The **ban list is signed by the owner**, numbered (a newer number replaces an older one), bound to the room, passed on from member to member, **saved with the room**, and **applied on every connection**: a banned identity's handshake is refused with a signed "removed" notice, and anything it sent is ignored. **Members only accept ban lists signed by the pinned owner**; anything else is dropped and reported. A forged "you were removed" notice is ignored too, because the signature does not check out.
 - **Unban** from the owner panel publishes a newer list without that device. The person has to rejoin with the room words.
-- Not built (yet): owner-appointed moderators. Only the owner can ban.
+- In shared-words rooms only the owner can ban. Invite tree rooms add admins and inviter removal (see [Invite tree rooms](#invite-tree-rooms-040)).
 
 ### Kick and rotate: the only full guarantee
 
@@ -403,6 +404,66 @@ A ban is tied to a device identity. **Someone who deletes their profile (or rein
 - **Anyone who has the invite is a member.** A member can read the room, and (until chat and moves are signed with the device identity too — see [What's on the way next](#whats-on-the-way-next)) could pretend to be another member in chat or chess. Blocks and bans follow the device identity, but a person who discards their identity is a stranger again; only **Kick & rotate** (above) fully locks them out. If a room is badly compromised, create a new one.
 - **Metadata.** The DHT sees that some key announced a topic from an IP address; peers in the room see each other's IP addresses (that is how P2P works). Chat, moves and calls are end-to-end encrypted.
 - **The saved invite on your disk.** `rooms.json` in the app's data folder holds your room invites. It is written owner-only and, where the OS offers it (macOS Keychain, Windows DPAPI, Linux libsecret), encrypted with Electron's `safeStorage`. Without an OS keychain it is plain text.
+
+## Invite tree rooms (0.4.0)
+
+New rooms use **personal invites** by default (*Room type → Personal invites + invite tree* on the create screen). Old shared-words rooms still work and can be upgraded once (see below).
+
+### How a personal invite works
+
+- **The room key is hidden.** The room has a random 256-bit key that nobody types or sees. It only travels over connections that are already end-to-end encrypted and authenticated. The topic and the connection proof come from this key (`lib/tree.mjs` → `roomKeys`).
+- **Any member can invite** (if they still have invite rights, see below): 🌳 Invite tree tab → **＋ Invite (6 words)** or **(12 words)**, with an expiry (1 hour, 1 day or 7 days; 30 days or 1 year for 12 words). The invite is 6 or 12 fresh BIP39 words, the same QR code, and a `pearup://join/…?t=…` link. The link also carries a signed **ticket** (the inviter's note), so the joiner can check that the room, the inviter and the expiry match before connecting.
+- **The inviter signs a note in the room**: a fingerprint of the words, the inviter's id, the expiry and "works once". The note is passed on to every member. The words themselves are never sent anywhere.
+- **Joining.** The joiner derives a lookup topic from the words (Argon2id, as before) and finds *any* online member who holds the note. That member acts as a gate: both sides prove the invite secret with the usual keyed MAC over the Noise handshake, the joiner signs a **join** record with its device identity *and* a key that only the words can produce, the gate checks it against the tree, stores it, passes it on, and only then hands over the room key. Then the joiner moves into the real room. The inviter doesn't need to be online, only one member who has the note.
+- **Single use.** The first valid join consumes the invite for every member (it is in the shared tree). A second person with the same words is refused. A cancelled or expired invite stops working too, and so do the open invites of a member who was removed.
+- **Wrong-guess limits.** A connection key that sends 3 wrong proofs is refused for the session. After 10 wrong proofs in 10 minutes, the device stops answering invite lookups for 10 minutes (shown as a security notice). Each device announces at most 32 open invites.
+
+### The tree
+
+- Every room has a **signed, replicated log** of who invited whom: the owner's genesis record, invite notes, joins, roles, removals, reports and settings. Each record is signed by its author's device identity and bound to the room; any member can check the whole tree on their own without the owner, in any order, and records that break the rules are ignored the same way by everyone. Members sync it with a digest on connect and gossip new records.
+- **🌳 Invite tree tab**: your role and invite rights, your open invites (show again / cancel), the tree map (👑 owner, 🛡️ admin, online dot, *removed* with who removed them and why, lost invite rights, can't report), and the log. Staff also see the moderation list and the owner sees the settings.
+
+### Roles and removing people
+
+- **Owner** (created the room) can appoint **admins** (owner-signed role records).
+- **Remove** (🔨 in the participants list, or in the tree): the owner and admins can remove anyone below them (admins can't remove other admins or the owner). An inviter can remove people **they** invited, directly or further down their branch, but never anyone above them or an admin.
+- **Remove branch** also removes everyone that person invited, with **keep** options (pick people inside the branch to keep, with their own invitees).
+- Every removal is signed and logged. **The owner can undo any removal** (*Undo removal*).
+- **The key changes after a removal.** As soon as someone is removed, the remover's app makes a new room key and sends it, signed, to everyone except removed members. Removed members never get it, and every member refuses them anyway. A member who was away gets the new key from anyone still on the old one when they come back.
+- **Invite rights**: the owner and admins can stop someone from inviting without removing them (*Stop invites* / *Allow invites*), and set a per-member invite limit (default 10).
+- I did not build newcomer probation; it was optional.
+
+### Spam reports
+
+- Any member can **🚩 report** a member (from the tree) or a chat message. A report is a signed record that is passed on to everyone.
+- **Alerts** go to the owner, the admins, and the reported member's inviter chain up to the admins (the 🌳 tab gets a red dot and a toast). Everyone else only sees that a report exists.
+- The owner and admins get a **moderation list** with *Remove for spam*, *Remove branch* and *Not spam*, plus **counters** in the tree: reports received, confirmed and removed per member, confirmed spammers each inviter brought in, and per-branch totals.
+- **Confirmed spammer**: someone removed for spam (the *spam* tick on a removal) by the owner, an admin or their inviter. Undoing that removal un-confirms them.
+- **False report**: a report that the owner or an admin marks *Not spam*.
+
+### Automatic rules (owner settings)
+
+The owner sets these in **⚙️ Room settings** in the tree tab. They are signed policy records that everyone applies the same way:
+
+| Rule | Default |
+|---|---|
+| Invites per member | 10 (0 = no limit) |
+| An inviter whose invitees include this many confirmed spammers **loses invite rights** | 2 |
+| … this many confirmed spammers: **the inviter is removed** | 5 |
+| A member with this many false reports **can't report any more** | 3 |
+
+Every automatic action is computed from the tree alone (so every member reaches the same answer), is shown in the tree and the log as *automatic*, and **the owner can undo it** (*Give back invites*, *Undo auto-removal*, *Allow reports*), which sticks even if the counts don't change. An automatic removal removes only the inviter, not their branch, and it triggers a key change like any removal. Raising the thresholds undoes the actions that no longer apply.
+
+### Upgrading an old shared-words room
+
+The owner of a 6/12-word room presses **🌳 Upgrade to personal invites** (owner box). The app makes a new tree room with a new key, adds every current member to the tree under the owner (marked *legacy*), and sends a signed upgrade notice to everyone online. Members check it against the owner they pinned and move over automatically. The old words stop working after that; members who were offline get the notice the next time they open the old room while anyone else is in it. **Everyone needs 0.4.0**: a 0.3.x app can't follow the upgrade (or join a tree room at all).
+
+### Limits
+
+- Being in the room is still proven by the room key. The tree adds accountability and removal: a member who isn't in the tree (for example a device that got the key from a modified app) is shown as *not in the tree* in the participants list, and the owner or an admin can remove them.
+- Times in records are the author's clock. Records more than 10 minutes in the future are refused, but a member could backdate a record; quotas limit what that buys.
+- Open invite secrets are copied to members (any member can be the gate), so a member can see an open invite's words in memory. They can't use it for someone else's name: a join must be signed with the joiner's own identity and the key from the words, and it uses up the invite.
+- Two removals at the same moment can both change the key; the higher key number wins, and on a tie the smaller key hash, so the room settles on one key.
 
 ## Rooms
 
@@ -434,6 +495,6 @@ The `upgrade` link in `package.json` is still a placeholder so `pear-runtime` ca
 - **Chess sender identity is not cryptographically bound** (see [What's on the way next](#whats-on-the-way-next)).
 - **No resume** after restart; a desync is detected but not auto-repaired — use rematch.
 - Chat history is in-memory for the session.
-- Rooms are capability-based: anyone with the invite can join and is a full member. Connections are end-to-end encrypted per peer. See [Security](#security).
+- Shared-words rooms are capability-based: anyone with the invite can join and is a full member (invite tree rooms use one-time personal invites). Connections are end-to-end encrypted per peer. See [Security](#security).
 - Roster is eventually consistent (~5–15 s worst case after a hard quit).
 - The UI loads Tailwind from a CDN (works offline only if the stylesheet is already cached, or via `style.css` for the custom theme).
