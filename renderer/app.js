@@ -509,6 +509,7 @@ function onRoomEvent (R, msg) {
       break
     case 'invite-created':
       R.lastInvite = msg
+      R._creatingInvite = 0
       if (isActive) { openInvite(); renderTree() }
       break
     case 'room-closed':
@@ -637,12 +638,31 @@ function resetLocalState () {
 }
 
 /* ------------------------------------------------------------ invite modal */
+function treeInviteIsOpen (R, inv) {
+  if (!R || R.kind !== 'tree' || !inv || !inv.phrase || !inv.link || !inv.id) return false
+  if (!inv.link.includes('?t=')) return false
+  const row = R.tree && R.tree.invites && R.tree.invites.find((i) => i.id === inv.id)
+  if (row) return row.status === 'open'
+  return !!(inv.exp && inv.exp > Date.now())
+}
+
 async function openInvite () {
   const R = activeRoom()
   if (!R) return
   if (R.kind === 'tree') {
-    if (!R.lastInvite) { switchTab('tree'); return toast('Create a personal invite in the Invite tree tab.') }
-    S.modalInvite = { phrase: R.lastInvite.phrase, link: R.lastInvite.link }
+    // never hand out a used, expired, or leftover shared-words link
+    if (treeInviteIsOpen(R, R.lastInvite)) {
+      S.modalInvite = { phrase: R.lastInvite.phrase, link: R.lastInvite.link }
+    } else if (R.tree && !R.tree.canInvite) {
+      switchTab('tree')
+      return toast("You can't create invites in this room right now.")
+    } else {
+      if (R._creatingInvite && Date.now() - R._creatingInvite < 8000) return
+      R._creatingInvite = Date.now()
+      toast('Creating a personal invite…')
+      createTreeInvite('standard')
+      return
+    }
   } else {
     if (!R.invite) return
     S.modalInvite = { phrase: R.invite, link: 'pearup://join/' + R.invite.split(' ').join('-') }
@@ -947,9 +967,12 @@ function renderTree () {
   const v = R.tree
   const staff = v.myRole === 'owner' || v.myRole === 'admin'
   const roleText = { owner: 'the owner 👑', admin: 'an admin 🛡️', member: 'a member' }[v.myRole] || 'not in the tree yet'
-  $('tree-me').textContent = `You are ${roleText}. ` +
+  const invitedLine = v.invitedBy ? ` Invited by ${v.invitedBy.nick || v.invitedBy.ipk.slice(0, 8)}.` : ''
+  $('tree-me').textContent = `You are ${roleText}.${invitedLine} ` +
     (v.canInvite ? (v.invitesLeft < 0 ? 'You can invite people.' : `You have ${v.invitesLeft} invite${v.invitesLeft === 1 ? '' : 's'} left.`) : "You can't invite people right now.") +
     (v.canReport ? '' : " You can't report spam right now.")
+  const mapH = $('tree-map-h')
+  if (mapH) mapH.textContent = staff ? '🌳 Who invited whom' : '🌳 Your branch'
   $('tree-invite-6').disabled = !v.canInvite
   $('tree-invite-12').disabled = !v.canInvite
 
@@ -1075,7 +1098,9 @@ function renderTree () {
   }
   const map = $('tree-map')
   map.innerHTML = ''
-  for (const root of byParent.get('') || []) map.appendChild(renderNode(root, 0))
+  const ids = new Set(v.nodes.map((n) => n.ipk))
+  const roots = v.nodes.filter((n) => !n.parent || !ids.has(n.parent)).sort((a, b) => a.ts - b.ts)
+  for (const root of roots) map.appendChild(renderNode(root, 0))
 
   // owner settings
   $('tree-policy-box').classList.toggle('hidden', v.myRole !== 'owner')

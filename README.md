@@ -73,7 +73,7 @@ Automated tests and two Electron windows on a Linux local testnet; Sumeet also r
 - [x] Blitz Quiz (host-authoritative; kept from the original app)
 - [x] macOS, Linux, and Windows desktop (same Electron codebase). Holepunch/Hyperswarm/Bare run on all three, so a Windows player can join the same room as a Mac player
 - [x] **Personal invites and an invite tree** (0.4.0): any member invites with their own one-time words, a signed who-invited-whom tree, admins, branch removal with a key change, spam reports with alerts and counters, and automatic owner rules — see [Invite tree rooms](#invite-tree-rooms-040)
-- [x] `npm test` (129 tests) and an offline local-DHT flow (`npm run testnet`)
+- [x] `npm test` (131 tests) and an offline local-DHT flow (`npm run testnet`)
 
 ### What's on the way next
 
@@ -412,7 +412,7 @@ New rooms use **personal invites** by default (*Room type → Personal invites +
 ### How a personal invite works
 
 - **The room key is hidden.** The room has a random 256-bit key that nobody types or sees. It only travels over connections that are already end-to-end encrypted and authenticated. The topic and the connection proof come from this key (`lib/tree.mjs` → `roomKeys`).
-- **Any member can invite** (if they still have invite rights, see below): 🌳 Invite tree tab → **＋ Invite (6 words)** or **(12 words)**, with an expiry (1 hour, 1 day or 7 days; 30 days or 1 year for 12 words). The invite is 6 or 12 fresh BIP39 words, the same QR code, and a `pearup://join/…?t=…` link. The link also carries a signed **ticket** (the inviter's note), so the joiner can check that the room, the inviter and the expiry match before connecting.
+- **Any member can invite** (if they still have invite rights, see below). The room name at the top, the **Invite** button, and 🌳 Invite tree tab → **＋ Invite (6 words)** or **(12 words)** all make or show a personal invite: 6 or 12 fresh BIP39 words, the same QR code, and a `pearup://join/…?t=…` link, with an expiry (1 hour, 1 day or 7 days; 30 days or 1 year for 12 words). The link also carries a signed **ticket** (the inviter's note), so the joiner can check that the room, the inviter and the expiry match before connecting. A used or expired invite is never shown again; the buttons make a new one. In a shared-words room that has not been upgraded, those buttons still show the room's words, which join the same room.
 - **The inviter signs a note in the room**: a fingerprint of the words, the inviter's id, the expiry and "works once". The note is passed on to every member. The words themselves are never sent anywhere.
 - **Joining.** The joiner derives a lookup topic from the words (Argon2id, as before) and finds *any* online member who holds the note. That member acts as a gate: both sides prove the invite secret with the usual keyed MAC over the Noise handshake, the joiner signs a **join** record with its device identity *and* a key that only the words can produce, the gate checks it against the tree, stores it, passes it on, and only then hands over the room key. Then the joiner moves into the real room. The inviter doesn't need to be online, only one member who has the note.
 - **Single use.** The first valid join consumes the invite for every member (it is in the shared tree). A second person with the same words is refused. A cancelled or expired invite stops working too, and so do the open invites of a member who was removed.
@@ -421,7 +421,7 @@ New rooms use **personal invites** by default (*Room type → Personal invites +
 ### The tree
 
 - Every room has a **signed, replicated log** of who invited whom: the owner's genesis record, invite notes, joins, roles, removals, reports and settings. Each record is signed by its author's device identity and bound to the room; any member can check the whole tree on their own without the owner, in any order, and records that break the rules are ignored the same way by everyone. Members sync it with a digest on connect and gossip new records.
-- **🌳 Invite tree tab**: your role and invite rights, your open invites (show again / cancel), the tree map (👑 owner, 🛡️ admin, online dot, *removed* with who removed them and why, lost invite rights, can't report), and the log. Staff also see the moderation list and the owner sees the settings.
+- **🌳 Invite tree tab**: your role and invite rights, your open invites (show again / cancel), the tree map (👑 owner, 🛡️ admin, online dot, *removed* with who removed them and why, lost invite rights, can't report), and the log. The **owner and admins see the whole tree**, with counters and the full log. A regular member only sees **themselves and the people they invited** (and those under them), plus a line *Invited by …*. The log and the moderation list follow the same rule. You can still report anyone in the room from the participants list or a chat message (🚩). Staff also see the moderation list and the owner sees the settings.
 
 ### Roles and removing people
 
@@ -462,6 +462,7 @@ The owner of a 6/12-word room presses **🌳 Upgrade to personal invites** (owne
 ### Limits
 
 - If a member who is already in the room uses someone else's invite (for example an old profile with a new invite), they are let back in, the tree does not change and the invite stays unused; both sides see a note saying so. A join is always filed under the member who made the invite, no matter which member let the newcomer in.
+- The branch-only tree view is only what the app shows. The signed log is still copied to every member, so it is not hidden from a modified app. There is no extra encryption of other people's branches.
 - Being in the room is still proven by the room key. The tree adds accountability and removal: a member who isn't in the tree (for example a device that got the key from a modified app) is shown as *not in the tree* in the participants list, and the owner or an admin can remove them.
 - Times in records are the author's clock. Records more than 10 minutes in the future are refused, but a member could backdate a record; quotas limit what that buys.
 - Open invite secrets are copied to members (any member can be the gate), so a member can see an open invite's words in memory. They can't use it for someone else's name: a join must be signed with the joiner's own identity and the key from the words, and it uses up the invite.
