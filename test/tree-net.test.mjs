@@ -257,3 +257,74 @@ test('wrong-guess limit: a device that keeps failing the invite proof makes the 
   await new Promise((r) => setTimeout(r, 6000))
   assert.ok(!B.events.some((e) => e.ev === 'room-opened' && e.kind === 'tree'), 'gate is closed while locked')
 })
+
+test('a joiner is attributed to the member who made the invite, not the member who let them in', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Attribution' })
+  await until(() => O.last('invite-created'), 20000)
+  const room = O.treeRoom()
+  const A = mk('A'); await joinWith(A, O.last('invite-created'))
+  const ownerInv = await O.invite() // made by the owner...
+  await sleep(3000) // the note is passed on to A
+  // ...and the owner goes offline, so A is the only gate for it
+  await O.send({ cmd: 'leave', room })
+  const U = mk('U')
+  await joinWith(U, ownerInv)
+  await until(() => A.view()?.nodes.some((n) => n.ipk === U.ipk), 25000, 'A recorded U')
+  assert.equal(A.view().nodes.find((n) => n.ipk === U.ipk).parent, O.ipk, 'U is under the owner, not under A (who admitted them)')
+  assert.equal(U.view().nodes.find((n) => n.ipk === U.ipk).parent, O.ipk)
+  assert.equal(A.view().nodes.find((n) => n.ipk === A.ipk).parent, O.ipk)
+})
+
+test('an inviter marks a report in their branch as not spam; staff are told and can reopen it', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Judge' })
+  await until(() => O.last('invite-created'), 20000)
+  const room = O.treeRoom()
+  const A = mk('A'); await joinWith(A, O.last('invite-created'))
+  const R = mk('Reporter'); await joinWith(R, await O.invite())
+  const S = mk('S'); await joinWith(S, await A.invite())
+  await until(() => R.view()?.nodes.length === 4 && A.view()?.nodes.length === 4, 25000, 'everyone has the tree')
+  await R.send({ cmd: 'tree-report', room, target: S.ipk, reason: 'spam', text: 'buy coins' })
+  await until(() => A.view()?.reports.length === 1, 25000, 'A sees the report')
+  const rid = A.view().reports[0].id
+  assert.equal(A.view().reports[0].canDismiss, true)
+  assert.equal(R.view().reports[0].canDismiss, false)
+  assert.equal(A.view().nodes.find((n) => n.ipk === S.ipk).canAct, true)
+
+  await A.send({ cmd: 'tree-dismiss', room, report: rid })
+  await until(() => O.view()?.reports[0]?.dismissed?.by === A.ipk, 25000, 'owner sees the inviter\'s decision')
+  assert.equal(O.view().reports[0].review, true)
+  assert.ok(O.view().alerts.includes(rid), 'staff are alerted to review it')
+  assert.equal(O.view().nodes.find((n) => n.ipk === A.ipk).counts.dismissals, 1)
+  assert.equal(O.view().nodes.find((n) => n.ipk === R.ipk).counts.falseReports, 0)
+
+  await O.send({ cmd: 'tree-reopen', room, report: rid })
+  await until(() => A.view()?.reports[0]?.dismissed === null && A.view().reports[0].locked, 25000, 'reopened for everyone')
+  assert.equal(A.view().reports[0].canDismiss, false, 'A cannot close it again')
+  assert.equal(O.view().nodes.find((n) => n.ipk === A.ipk).counts.overruled, 1)
+  // A can still remove S for spam
+  await A.send({ cmd: 'tree-prune', room, target: S.ipk, branch: false, spam: true })
+  await until(() => O.view()?.nodes.find((n) => n.ipk === S.ipk)?.banned, 25000, 'S removed')
+})
+
+test('a member who redeems another invite is let back in and the tree stays as it was', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Again' })
+  await until(() => O.last('invite-created'), 20000)
+  const A = mk('A'); await joinWith(A, O.last('invite-created'))
+  await until(() => O.view()?.nodes.length === 2, 25000)
+  const second = await O.invite()
+  // same device (identity), fresh app: A uses the owner's second invite
+  const A2 = mk('A2', { identity: A.identity })
+  await joinWith(A2, second)
+  assert.ok(O.events.some((e) => e.ev === 'toast' && /already in this room/.test(e.text)), 'the gate says so')
+  assert.ok(A2.events.some((e) => e.ev === 'toast' && /already in this room/.test(e.text)), 'and so does the joiner')
+  const v = O.view()
+  assert.equal(v.nodes.length, 2)
+  assert.equal(v.nodes.find((n) => n.ipk === A.ipk).parent, O.ipk)
+  assert.equal(v.invites.find((i) => i.id === second.id).status, 'open', 'the second invite was not used up')
+})
