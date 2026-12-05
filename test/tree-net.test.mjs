@@ -321,8 +321,9 @@ test('a member who redeems another invite is let back in and the tree stays as i
   // same device (identity), fresh app: A uses the owner's second invite
   const A2 = mk('A2', { identity: A.identity })
   await joinWith(A2, second)
-  assert.ok(O.events.some((e) => e.ev === 'toast' && /already in this room/.test(e.text)), 'the gate says so')
-  assert.ok(A2.events.some((e) => e.ev === 'toast' && /already in this room/.test(e.text)), 'and so does the joiner')
+  const said = (p) => p.events.some((e) => e.ev === 'toast' && /already in this room/.test(e.text))
+  await until(() => said(O) || said(A), 10000, 'the gate (any member can be one) says so')
+  await until(() => said(A2), 10000, 'and so does the joiner')
   const v = O.view()
   assert.equal(v.nodes.length, 2)
   assert.equal(v.nodes.find((n) => n.ipk === A.ipk).parent, O.ipk)
