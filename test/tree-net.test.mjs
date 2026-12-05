@@ -1,0 +1,259 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { startTestnet } from './helpers.mjs'
+import { createRoomManager } from '../lib/room-manager.mjs'
+import { generateIdentity } from '../lib/identity.mjs'
+
+// Invite-tree rooms over a local DHT: personal invites, the gate hand-over,
+// pruning with a silent key change, catch-up and the legacy upgrade.
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+async function until (fn, ms = 25000, label = 'condition') {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    try { if (fn()) return true } catch {}
+    await sleep(100)
+  }
+  throw new Error('timed out: ' + label)
+}
+
+function manager (testnet, name, { refuseIdent, identity } = {}) {
+  const events = []
+  identity = identity || generateIdentity()
+  const mgr = createRoomManager({
+    emit: (ev, d = {}) => events.push({ ev, ...d }),
+    swarmOptions: { bootstrap: testnet.bootstrap },
+    flushTimeout: 2000,
+    testHooks: refuseIdent ? { refuseIdent } : true,
+    identity
+  })
+  const last = (ev, pred = () => true) => [...events].reverse().find((e) => e.ev === ev && pred(e))
+  const p = { name, mgr, events, identity, ipk: identity.id, last }
+  p.send = (cmd) => mgr.command(cmd)
+  p.treeRoom = () => last('room-opened', (e) => e.kind === 'tree')?.id
+  p.view = () => last('tree', (e) => e.room === p.treeRoom())?.view
+  p.peers = () => last('peers', (e) => e.room === p.treeRoom() && e.peers.length)?.peers || []
+  p.sees = (other) => p.peers().some((m) => m.ident === other.ipk && m.online)
+  p.chat = () => events.filter((e) => e.ev === 'chat' && e.room === p.treeRoom()).map((e) => e.text)
+  p.invite = async (mode) => {
+    const before = events.filter((e) => e.ev === 'invite-created').length
+    await p.send({ cmd: 'invite-create', room: p.treeRoom(), mode })
+    await until(() => events.filter((e) => e.ev === 'invite-created').length > before, 15000, name + ' invite')
+    return last('invite-created')
+  }
+  return p
+}
+
+async function world (t, n) {
+  const testnet = await startTestnet()
+  const ps = []
+  t.after(async () => { for (const p of ps) await p.mgr.destroy().catch(() => {}); await testnet.destroy() })
+  const mk = (name, o) => { const p = manager(testnet, name, o); ps.push(p); return p }
+  return { testnet, mk }
+}
+
+async function joinWith (p, inv, useLink = false) {
+  await p.send({ cmd: 'join', nick: p.name, invite: useLink ? inv.link : inv.phrase })
+  await until(() => p.treeRoom(), 30000, p.name + ' admitted')
+  return p.treeRoom()
+}
+
+test('personal invites: owner -> A -> B, single use, tree replicated, chat works', { timeout: 180000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Tree room' })
+  await until(() => O.treeRoom() && O.last('invite-created'), 20000, 'owner room + first invite')
+  const room = O.treeRoom()
+  const inv1 = O.last('invite-created')
+  assert.equal(inv1.words.length, 6)
+  assert.match(inv1.link, /^pearup:\/\/join\/[a-z-]+\?t=/)
+
+  const A = mk('A')
+  assert.equal(await joinWith(A, inv1, true), room)
+  // the lobby room was closed, not left in the list
+  assert.ok(A.events.some((e) => e.ev === 'room-closed' && e.reason === 'admitted'))
+  await until(() => A.sees(O) && O.sees(A), 25000, 'A and owner see each other')
+
+  // single use: a second device with the same words is refused
+  const X = mk('X')
+  await X.send({ cmd: 'join', nick: 'X', invite: inv1.phrase })
+  await sleep(500)
+  assert.equal(X.treeRoom(), undefined)
+
+  // A invites B (12 words); B ends up under A
+  const inv2 = await A.invite('high')
+  assert.equal(inv2.words.length, 12)
+  const B = mk('B')
+  await joinWith(B, inv2)
+  await until(() => O.view()?.nodes.some((n) => n.ipk === B.ipk && n.parent === A.ipk), 25000, 'owner sees B under A')
+  await until(() => B.view()?.nodes.length === 3, 25000, 'B has the whole tree')
+  await until(() => B.sees(O) || B.sees(A), 25000, 'B connected')
+
+  await O.send({ cmd: 'chat', room, text: 'hello tree' })
+  await until(() => B.chat().includes('hello tree'), 20000, 'chat reaches B')
+  assert.ok(X.events.some((e) => e.ev === 'join-error' || e.ev === 'room-opened'))
+})
+
+test('prune a branch: the pruned members are removed and stay out; the rest move to a new key', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'R' })
+  await until(() => O.last('invite-created'), 20000)
+  const room = O.treeRoom()
+  const A = mk('A'); await joinWith(A, O.last('invite-created'))
+  const D = mk('D'); await joinWith(D, await O.invite())
+  const B = mk('B'); await joinWith(B, await A.invite())
+  const C = mk('C'); await joinWith(C, await B.invite())
+  const spare = await C.invite() // an open invite by someone about to be pruned
+  await until(() => [A, B, C, D].every((p) => O.view()?.nodes.some((n) => n.ipk === p.ipk)), 25000, 'owner has the full tree')
+  await until(() => D.view()?.nodes.length === 5, 25000, 'D has the full tree')
+  const epoch0 = O.last('status', (e) => e.room === room && e.epoch)?.epoch
+
+  // A (an inviter) can't prune upward or sideways
+  await A.send({ cmd: 'tree-prune', room, target: D.ipk, branch: true })
+  assert.ok(A.events.some((e) => e.ev === 'toast' && /not allowed/.test(e.text)))
+
+  // the owner prunes B's branch as spam
+  await O.send({ cmd: 'tree-prune', room, target: B.ipk, branch: true, spam: true })
+  await until(() => B.events.some((e) => e.ev === 'removed') && C.events.some((e) => e.ev === 'removed'), 25000, 'B and C removed')
+  await until(() => D.last('status', (e) => e.room === room && e.epoch > epoch0) && A.last('status', (e) => e.room === room && e.epoch > epoch0), 25000, 'A and D moved to the new key')
+  const v = O.view()
+  assert.equal(v.nodes.find((n) => n.ipk === C.ipk).banned, true)
+  assert.equal(v.nodes.find((n) => n.ipk === B.ipk).counts.confirmed, true)
+  assert.equal(v.nodes.find((n) => n.ipk === A.ipk).counts.spammersInvited, 1)
+
+  // the members who stay still talk
+  await D.send({ cmd: 'chat', room, text: 'still here' })
+  await until(() => A.chat().includes('still here'), 20000, 'chat after the prune')
+
+  // C's open invite died with the prune
+  const Y = mk('Y')
+  await Y.send({ cmd: 'join', nick: 'Y', invite: spare.phrase })
+  await sleep(500)
+  assert.equal(Y.treeRoom(), undefined)
+  // the owner undoes the prune: the tree shows it
+  const pruneId = v.prunes[0].id
+  await O.send({ cmd: 'tree-unprune', room, prune: pruneId })
+  await until(() => !O.view().nodes.find((n) => n.ipk === B.ipk).banned, 10000, 'undo')
+})
+
+test('line topology: a member reached only through another member gets the tree, and is kept out of a rotation when pruned', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Line' })
+  await until(() => O.last('invite-created'), 20000)
+  const room = O.treeRoom()
+  const M = mk('Middle'); await joinWith(M, O.last('invite-created'))
+  const inv = await M.invite()
+  // E can't connect straight to the owner (like the VPN case in 0.3.7)
+  const E = mk('Edge', { refuseIdent: new Set([O.ipk]) })
+  O.mgr // refuse in both directions
+  await joinWith(E, inv)
+  await until(() => O.view()?.nodes.some((n) => n.ipk === E.ipk), 25000, 'owner learns E through M')
+  await until(() => E.view()?.nodes.length === 3, 25000, 'E has the tree')
+  await O.send({ cmd: 'tree-prune', room, target: E.ipk, branch: false, spam: true })
+  await until(() => E.events.some((e) => e.ev === 'removed'), 25000, 'E removed through M')
+  await until(() => M.last('status', (e) => e.room === room && e.epoch === 2), 25000, 'M on the new key')
+  assert.ok(!E.events.some((e) => e.ev === 'status' && e.room === room && e.epoch === 2), 'E never got the new key')
+})
+
+test('a member who was away when the key changed catches up from anyone on the old key', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Away' })
+  await until(() => O.last('invite-created'), 20000)
+  const room = O.treeRoom()
+  const A = mk('A'); await joinWith(A, O.last('invite-created'))
+  await until(() => A.sees(O), 25000)
+  await until(() => A.last('tree-save'), 10000)
+  const saved = A.last('tree-save').tree
+  await A.mgr.destroy()
+  await O.send({ cmd: 'rekey', room })
+  await until(() => O.last('status', (e) => e.room === room && e.epoch === 2), 10000)
+  // A comes back with its saved (old) key
+  const A2 = mk('A again', { identity: A.identity })
+  await A2.send({ cmd: 'join', nick: 'A', tree: saved })
+  await until(() => A2.last('status', (e) => e.room === room && e.epoch === 2), 30000, 'A caught up to the new key')
+  await until(() => A2.sees(O), 25000, 'A back with the owner')
+})
+
+test('legacy upgrade: a shared-words room moves to personal invites, members keep their place', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', nick: 'Owner', name: 'Old' })
+  const words = O.last('room-opened').invite
+  const legacyId = O.last('room-opened').id
+  const A = mk('A')
+  await A.send({ cmd: 'join', nick: 'A', invite: words })
+  await until(() => O.last('peers', (e) => e.room === legacyId && e.peers.some((m) => m.ident === A.ipk)), 25000, 'A in the legacy room')
+  await until(() => A.last('room-state', (e) => e.room === legacyId && e.ownerKey === O.ipk), 25000, 'A knows the owner')
+  await O.send({ cmd: 'upgrade-room', room: legacyId })
+  await until(() => O.treeRoom() && A.treeRoom(), 30000, 'both moved')
+  assert.equal(O.treeRoom(), A.treeRoom())
+  assert.ok(A.events.some((e) => e.ev === 'room-closed' && e.reason === 'upgraded'))
+  await until(() => A.view()?.nodes.some((n) => n.ipk === A.ipk && n.parent === O.ipk && n.via === 'legacy'), 20000, 'A adopted under the owner')
+  await until(() => A.sees(O), 25000)
+})
+
+test('spam reports reach the inviter chain and admins; confirmed spammers cost the inviter invite rights', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Spam' })
+  await until(() => O.last('invite-created'), 20000)
+  const room = O.treeRoom()
+  const Adm = mk('Adm'); await joinWith(Adm, O.last('invite-created'))
+  await O.send({ cmd: 'tree-role', room, target: Adm.ipk, role: 'admin' })
+  const A = mk('A'); await joinWith(A, await O.invite())
+  const R = mk('Reporter'); await joinWith(R, await O.invite())
+  const S1 = mk('S1'); await joinWith(S1, await A.invite())
+  const S2 = mk('S2'); await joinWith(S2, await A.invite())
+  await until(() => R.view()?.nodes.length === 6, 25000, 'reporter has the tree')
+
+  // a member reports S1; the inviter (A) and the admin get an alert, S2 does not
+  await R.send({ cmd: 'tree-report', room, target: S1.ipk, reason: 'spam', text: 'buy coins' })
+  await until(() => A.view()?.alerts.length === 1 && Adm.view()?.alerts.length === 1, 25000, 'alerts for inviter and admin')
+  assert.equal(S2.view().alerts.length, 0)
+  assert.equal(Adm.view().nodes.find((n) => n.ipk === S1.ipk).counts.reports, 1)
+  assert.equal(A.view().nodes.find((n) => n.ipk === S1.ipk).counts, null, 'counters are for the owner and admins')
+
+  // the admin removes both for spam: A loses invite rights everywhere (policy default 2)
+  await Adm.send({ cmd: 'tree-prune', room, target: S1.ipk, branch: false, spam: true })
+  await until(() => Adm.view().nodes.find((n) => n.ipk === S1.ipk).banned, 10000)
+  await Adm.send({ cmd: 'tree-prune', room, target: S2.ipk, branch: false, spam: true })
+  await until(() => R.view()?.nodes.find((n) => n.ipk === A.ipk && !n.canInvite), 25000, 'every member agrees A lost invite rights')
+  assert.ok(R.view().auto.some((a) => a.kind === 'invite' && a.target === A.ipk))
+  await A.send({ cmd: 'invite-create', room })
+  assert.ok(A.events.some((e) => e.ev === 'toast' && /can't create invites/.test(e.text)))
+  // the owner undoes it
+  await O.send({ cmd: 'tree-override', room, target: A.ipk, what: 'invite' })
+  await until(() => A.view()?.canInvite, 25000, 'A can invite again')
+})
+
+test('wrong-guess limit: a device that keeps failing the invite proof makes the gate stop answering for a while', { timeout: 120000 }, async (t) => {
+  const { default: Hyperswarm } = await import('hyperswarm')
+  const { deriveInviteKeys } = await import('../lib/invite.mjs')
+  const { makeProof } = await import('../lib/auth.mjs')
+  const b4a = (await import('b4a')).default
+  const { testnet, mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Guess' })
+  await until(() => O.last('invite-created'), 20000)
+  const topic = deriveInviteKeys(O.last('invite-created').phrase).topic
+  const swarms = []
+  t.after(async () => { for (const s of swarms) await s.destroy().catch(() => {}) })
+  for (let i = 0; i < 11; i++) {
+    const s = new Hyperswarm({ bootstrap: testnet.bootstrap })
+    swarms.push(s)
+    s.on('connection', (socket) => {
+      socket.on('error', () => {})
+      socket.write(JSON.stringify({ ch: 'auth', t: 'proof', proof: makeProof(b4a.alloc(32, i + 1), socket.handshakeHash, socket.publicKey) }) + '\n')
+    })
+    s.join(topic, { client: true, server: false })
+  }
+  await until(() => O.events.some((e) => e.ev === 'security' && e.kind === 'invite-guess-lock'), 60000, 'gate locked')
+  // while locked, the right words don't get an answer from this device either
+  const B = mk('B')
+  await B.send({ cmd: 'join', invite: O.last('invite-created').phrase, nick: 'B' })
+  await new Promise((r) => setTimeout(r, 6000))
+  assert.ok(!B.events.some((e) => e.ev === 'room-opened' && e.kind === 'tree'), 'gate is closed while locked')
+})
