@@ -73,7 +73,7 @@ Automated tests and two Electron windows on a Linux local testnet; Sumeet also r
 - [x] Blitz Quiz (host-authoritative; kept from the original app)
 - [x] macOS, Linux, and Windows desktop (same Electron codebase). Holepunch/Hyperswarm/Bare run on all three, so a Windows player can join the same room as a Mac player
 - [x] **Personal invites and an invite tree** (0.4.0): any member invites with their own one-time words, a signed who-invited-whom tree, admins, branch removal with a key change, spam reports with alerts and counters, and automatic owner rules — see [Invite tree rooms](#invite-tree-rooms-040)
-- [x] `npm test` (123 tests) and an offline local-DHT flow (`npm run testnet`)
+- [x] `npm test` (129 tests) and an offline local-DHT flow (`npm run testnet`)
 
 ### What's on the way next
 
@@ -437,9 +437,10 @@ New rooms use **personal invites** by default (*Room type → Personal invites +
 
 - Any member can **🚩 report** a member (from the tree) or a chat message. A report is a signed record that is passed on to everyone.
 - **Alerts** go to the owner, the admins, and the reported member's inviter chain up to the admins (the 🌳 tab gets a red dot and a toast). Everyone else only sees that a report exists.
-- The owner and admins get a **moderation list** with *Remove for spam*, *Remove branch* and *Not spam*, plus **counters** in the tree: reports received, confirmed and removed per member, confirmed spammers each inviter brought in, and per-branch totals.
+- The owner and admins get a **moderation list** with *Remove for spam*, *Remove branch* and *Not spam*, plus **counters** in the tree: reports received, confirmed and removed per member, confirmed spammers each inviter brought in, reports each inviter marked not spam (and how many were reopened), and per-branch totals.
+- **Inviters judge their own branch.** Everyone above the reported member, up to the first admin or the owner, sees the report in the tree next to that member and in the moderation list, and can *Remove for spam*, *Remove branch* or mark it *Not spam*. Their *Not spam* is signed and logged under their name, shown in the counters, and **the owner and admins are alerted to look it over**: *Agree: not spam* confirms it, *Reopen* puts it back. A reopened report is **locked**: from then on only the owner or an admin can close it, so an inviter can't keep shielding their own spammer. Only the owner can reopen something an admin decided.
 - **Confirmed spammer**: someone removed for spam (the *spam* tick on a removal) by the owner, an admin or their inviter. Undoing that removal un-confirms them.
-- **False report**: a report that the owner or an admin marks *Not spam*.
+- **False report**: a report that the owner or an admin marks *Not spam* (or agrees is not spam after an inviter did). An inviter's *Not spam* alone does **not** count against the reporter: otherwise an inviter could silence people who report their own invitees. Reopening a report takes the false report back.
 
 ### Automatic rules (owner settings)
 
@@ -460,6 +461,7 @@ The owner of a 6/12-word room presses **🌳 Upgrade to personal invites** (owne
 
 ### Limits
 
+- If a member who is already in the room uses someone else's invite (for example an old profile with a new invite), they are let back in, the tree does not change and the invite stays unused; both sides see a note saying so. A join is always filed under the member who made the invite, no matter which member let the newcomer in.
 - Being in the room is still proven by the room key. The tree adds accountability and removal: a member who isn't in the tree (for example a device that got the key from a modified app) is shown as *not in the tree* in the participants list, and the owner or an admin can remove them.
 - Times in records are the author's clock. Records more than 10 minutes in the future are refused, but a member could backdate a record; quotas limit what that buys.
 - Open invite secrets are copied to members (any member can be the gate), so a member can see an open invite's words in memory. They can't use it for someone else's name: a join must be signed with the joiner's own identity and the key from the words, and it uses up the invite.

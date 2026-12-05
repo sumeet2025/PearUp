@@ -968,7 +968,8 @@ function renderTree () {
   }
 
   // spam reports (alerts first)
-  const reports = v.reports.slice().sort((a, b) => (a.dismissed ? 1 : 0) - (b.dismissed ? 1 : 0) || b.ts - a.ts)
+  const rank = (r) => (!r.dismissed ? 0 : r.review ? 1 : 2)
+  const reports = v.reports.slice().sort((a, b) => rank(a) - rank(b) || b.ts - a.ts)
   $('tree-mod-box').classList.toggle('hidden', reports.length === 0)
   const ru = $('tree-reports')
   ru.innerHTML = ''
@@ -977,16 +978,22 @@ function renderTree () {
     const removed = target && target.banned
     const li = el('li', 'report-row' + (r.dismissed || removed ? ' done' : ''))
     li.appendChild(el('div', '', `🚩 ${treeNick(v, r.by)} reported ${treeNick(v, r.target)}${r.text ? `: "${r.text}"` : ''}`))
-    const meta = r.dismissed ? `dismissed as not spam by ${treeNick(v, r.dismissed.by)}` : removed ? 'removed' : `open · ${fmtAgo(r.ts)}${target && target.parent ? ` · invited by ${treeNick(v, target.parent)}` : ''}`
+    const dm = r.dismissed
+    const dmWho = dm ? treeNick(v, dm.by) : ''
+    const meta = dm
+      ? (dm.staff ? `not spam, decided by ${dmWho}${dm.first ? ` (after ${treeNick(v, dm.first)})` : ''}` : `marked not spam by ${dmWho}, the person who invited them${r.review ? ' · waiting for the owner or an admin to look' : ''}`)
+      : removed ? 'removed'
+        : `open · ${fmtAgo(r.ts)}${target && target.parent ? ` · invited by ${treeNick(v, target.parent)}` : ''}${r.overruled ? ` · reopened by ${treeNick(v, r.overruled.by)} (${treeNick(v, r.overruled.inviter)} had marked it not spam)` : ''}`
     li.appendChild(el('div', 'tree-meta', meta))
-    if (!r.dismissed && !removed) {
+    if (!removed) {
       const acts = el('div', 'tree-acts')
-      if (target && target.canAct) {
+      if (!dm && target && target.canAct) {
         acts.appendChild(actBtn('Remove for spam', 'Remove them and count a confirmed spammer', () => { if (confirm(`Remove ${treeNick(v, r.target)} as a confirmed spammer?`)) send({ cmd: 'tree-prune', target: r.target, branch: false, spam: true, keep: [] }) }, true))
         acts.appendChild(actBtn('Remove branch…', 'Remove them and the people they invited', () => pruneDialog(target, true), true))
       }
-      if (staff) acts.appendChild(actBtn('Not spam', 'Dismiss the report (counts as a false report for the reporter)', () => send({ cmd: 'tree-dismiss', report: r.id })))
-      li.appendChild(acts)
+      if (r.canDismiss) acts.appendChild(actBtn(dm ? 'Agree: not spam' : 'Not spam', staff ? 'Dismiss the report. It counts as a false report for the reporter.' : 'Dismiss the report. The owner and admins are told and can reopen it.', () => send({ cmd: 'tree-dismiss', report: r.id })))
+      if (r.canReopen) acts.appendChild(actBtn('Reopen', 'Put the report back as open. Only the owner or an admin can dismiss it after that.', () => send({ cmd: 'tree-reopen', report: r.id })))
+      if (acts.childNodes.length) li.appendChild(acts)
     }
     ru.appendChild(li)
   }
@@ -1028,6 +1035,7 @@ function renderTree () {
       if (c.confirmed) parts.push('confirmed spammer')
       if (c.spammersInvited) parts.push(`invited ${c.spammersInvited} confirmed spammer${c.spammersInvited === 1 ? '' : 's'}`)
       if (c.falseReports) parts.push(`${c.falseReports} false report${c.falseReports === 1 ? '' : 's'}`)
+      if (c.dismissals) parts.push(`marked ${c.dismissals} report${c.dismissals === 1 ? '' : 's'} not spam${c.overruled ? ` (${c.overruled} reopened)` : ''}`)
       if (b && b.size > 1) parts.push(`branch: ${b.size} people, ${b.reports} reports, ${b.confirmed} confirmed, ${b.removed} removed`)
       if (parts.length) li.appendChild(el('div', 'tree-counts', parts.join(' · ')))
     }
@@ -1038,6 +1046,13 @@ function renderTree () {
       acts.appendChild(n.rightsRevoked
         ? actBtn('Allow invites', 'Give back invite rights', () => send({ cmd: 'tree-rights', target: n.ipk, invite: true }))
         : actBtn('Stop invites', 'Take away invite rights without removing them', () => send({ cmd: 'tree-rights', target: n.ipk, invite: false })))
+    }
+    // open reports about this member: the people who invited them (and staff) can judge them right here
+    const openReps = v.reports.filter((r) => r.target === n.ipk && !r.dismissed)
+    if (openReps.length && !n.banned) {
+      if (n.canAct) acts.appendChild(actBtn('Remove for spam', 'Remove them and count a confirmed spammer', () => { if (confirm(`Remove ${n.nick || 'this member'} as a confirmed spammer?`)) send({ cmd: 'tree-prune', target: n.ipk, branch: false, spam: true, keep: [] }) }, true))
+      const judge = openReps.filter((r) => r.canDismiss)
+      if (judge.length) acts.appendChild(actBtn(`Not spam${judge.length > 1 ? ` (${judge.length})` : ''}`, 'Dismiss the report' + (judge.length > 1 ? 's' : '') + (staff ? '. It counts as a false report for the reporter.' : '. The owner and admins are told and can reopen it.'), () => { for (const r of judge) send({ cmd: 'tree-dismiss', report: r.id }) }))
     }
     if (v.myRole === 'owner' && n.role !== 'owner' && !n.banned) {
       acts.appendChild(n.role === 'admin'
