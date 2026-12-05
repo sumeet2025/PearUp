@@ -371,6 +371,7 @@ ipcMain.handle('rooms', async (_e, op, arg) => {
       case 'setMeta': return { ok: true, ...await store.setMeta(String(arg.id), arg) }
       case 'setBlocked': return { ok: true, ...await store.setBlocked(String(arg.id), arg.list) }
       case 'setOwnership': return { ok: true, ...await store.setOwnership(String(arg.id), arg) }
+      case 'setTree': return { ok: true, ...await store.setTree(String(arg.id), arg.tree) }
     }
     return { ok: false, error: 'unknown op' }
   } catch (err) {
