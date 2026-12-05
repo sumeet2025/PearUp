@@ -24,7 +24,7 @@ const only = (...exclude) => [...common, ...exclude.map((p) => `!**/node_modules
 module.exports = {
   appId: 'io.github.sumeet2025.pearup',
   productName: 'PearUp',
-  copyright: 'Copyright (c) Sumeet (sumeet2025), Apache-2.0',
+  copyright: 'Copyright (c) Sumeet (sumeet2025), MIT',
   artifactName: '${productName}-${version}-${os}-${arch}.${ext}',
   npmRebuild: false, // every native addon ships as a prebuild; nothing to compile
   nodeGypRebuild: false,

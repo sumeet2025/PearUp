@@ -25,7 +25,7 @@ PearUp is a Keet-like P2P room app: chat, optional audio/video calls, and a Game
 
 - **Author:** [Sumeet](https://github.com/sumeet2025) ([github.com/sumeet2025](https://github.com/sumeet2025))
 - **Repository:** [github.com/sumeet2025/PearUp](https://github.com/sumeet2025/PearUp)
-- **License:** [Apache-2.0](LICENSE)
+- **License:** [MIT](LICENSE)
 - **Nostr:** `npub19dfd7w8zxfdfywqmqxpt92wq6tx4p0mvfqv6yuyg0cv9d7duj4uskuccks`
 - **Primal profile:** [primal.net/s](https://primal.net/s)
 - **Lightning:** `s@primal.net`
