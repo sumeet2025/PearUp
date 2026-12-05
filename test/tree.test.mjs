@@ -432,3 +432,43 @@ test('an inviter\'s "not spam" counts as a false report only when staff agree; r
   w.add(other, 'dismiss', { report: ids[0] })
   assert.equal(w.eval().reports.get(ids[0]).dismissed, null)
 })
+
+test('regular members only see their own branch; the owner and admins see everyone', () => {
+  const w = world()
+  const adm = w.join(w.owner, 'Adm')
+  w.add(w.owner, 'role', { target: adm.id, role: 'admin' })
+  const u2 = w.join(w.owner, 'User2')
+  const u3 = w.join(w.owner, 'User3')
+  const u4 = w.join(w.owner, 'User4')
+  const u21 = w.join(u2, 'User2.1')
+  const u211 = w.join(u21, 'User2.1.1')
+  const st = w.eval()
+  const ids = (who) => treeView(st, who.id).nodes.map((n) => n.ipk).sort()
+  // owner and admin: the whole tree, with counters
+  for (const staff of [w.owner, adm]) {
+    const v = treeView(st, staff.id)
+    assert.equal(v.nodes.length, 7)
+    assert.equal(v.invitedBy, null)
+    assert.ok(v.nodes.find((n) => n.ipk === u211.id).counts || staff === w.owner)
+    assert.ok(v.log.some((e) => e.t === 'join' && e.by === u4.id))
+  }
+  assert.ok(treeView(st, adm.id).nodes.find((n) => n.ipk === u211.id).counts)
+  // User4: only themselves, plus who invited them
+  const v4 = treeView(st, u4.id)
+  assert.deepEqual(ids(u4), [u4.id].sort())
+  assert.equal(v4.invitedBy.ipk, w.owner.id)
+  assert.ok(!v4.nodes.some((n) => n.ipk === u2.id || n.ipk === u3.id || n.ipk === u21.id))
+  assert.ok(!v4.log.some((e) => e.by === u2.id || e.by === u21.id || e.by === u211.id))
+  assert.equal(v4.nodes[0].counts, null)
+  // User2: themselves and their descendants, not User3 or User4
+  const v2 = treeView(st, u2.id)
+  assert.deepEqual(ids(u2), [u2.id, u21.id, u211.id].sort())
+  assert.equal(v2.invitedBy.ipk, w.owner.id)
+  assert.ok(!v2.nodes.some((n) => n.ipk === u3.id || n.ipk === u4.id || n.ipk === w.owner.id))
+  assert.ok(v2.log.some((e) => e.by === u211.id))
+  assert.ok(!v2.log.some((e) => e.by === u3.id || e.by === u4.id))
+  // User2.1: from here down
+  const v21 = treeView(st, u21.id)
+  assert.deepEqual(ids(u21), [u21.id, u211.id].sort())
+  assert.equal(v21.invitedBy.ipk, u2.id)
+})
