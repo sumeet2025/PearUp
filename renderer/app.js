@@ -60,6 +60,13 @@ function initials (name) {
   return (name || '?').trim().slice(0, 2).toUpperCase()
 }
 
+// Stable colour for a room avatar, derived from the room id.
+function avatarColor (id) {
+  let h = 0
+  for (const ch of String(id || '')) h = (h * 31 + ch.charCodeAt(0)) % 360
+  return `hsl(${h} 45% 32%)`
+}
+
 function fmtTime (ts) {
   try {
     return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -305,7 +312,10 @@ function showHome () {
 function updateHeader () {
   const R = activeRoom()
   if (!R) return
-  $('room-chip').textContent = '🔑 ' + roomTitle(R)
+  $('room-chip').textContent = roomTitle(R)
+  const av = $('room-avatar')
+  av.textContent = initials(roomTitle(R))
+  av.style.background = avatarColor(R.id)
   $('me-nick').textContent = '@' + (S.nick || '')
   const n = R.peerCount + 1
   $('conn-text').textContent = R.joined

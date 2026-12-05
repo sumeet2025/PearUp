@@ -93,33 +93,21 @@
 
   <!-- ============================ MAIN SCREEN ============================ -->
   <div id="main-screen" class="hidden h-screen flex-col">
-    <!-- header -->
-    <header class="flex items-center gap-3 px-4 py-3 border-b border-slate-800 shrink-0">
-      <div class="logo-bubble logo-bubble-sm">🍐</div>
-      <span class="font-bold text-lg">PearUp</span>
-      <button id="room-chip" title="Show the invite (words and QR code)"
-        class="ml-2 px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-sm font-mono hover:border-emerald-400 transition"></button>
-      <span id="conn-status" class="text-sm text-slate-400 flex items-center gap-2">
-        <span id="conn-dot" class="status-dot"></span><span id="conn-text">connecting…</span>
-      </span>
-      <div class="flex-1"></div>
-      <span id="me-nick" class="text-sm text-slate-400"></span>
-      <button type="button" id="btn-invite" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 text-sm transition" title="Show the invite words and QR code">Invite</button>
-      <button type="button" id="btn-about" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 text-sm transition" data-open-about title="About PearUp">About</button>
-      <button id="btn-leave" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-rose-400 hover:text-rose-300 text-sm transition">Leave room</button>
-    </header>
-
     <div class="flex flex-1 min-h-0">
-      <!-- sidebar -->
-      <aside class="w-64 shrink-0 border-r border-slate-800 flex flex-col">
-        <div class="px-4 pt-4 pb-2 flex items-center text-xs font-semibold uppercase tracking-wider text-slate-500">
-          <span class="flex-1">Rooms</span>
-          <button id="btn-rooms" type="button" class="normal-case tracking-normal text-emerald-400 hover:text-emerald-300" title="Create, join or switch rooms">＋ add</button>
+      <!-- left column: rooms -->
+      <aside id="side-col" class="w-72 shrink-0 border-r border-slate-800 flex flex-col min-h-0">
+        <div class="flex items-center gap-2 px-4 py-3 border-b border-slate-800 shrink-0">
+          <div class="logo-bubble logo-bubble-sm">🍐</div>
+          <span class="font-bold text-lg flex-1">PearUp</span>
+          <button id="btn-rooms" type="button" class="hdr-icon-btn" title="Create, join or switch rooms" aria-label="New room or join">＋</button>
         </div>
-        <ul id="rooms-strip" class="px-2 space-y-1 overflow-y-auto max-h-40"></ul>
 
+        <div class="px-4 pt-3 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Rooms</div>
+        <ul id="rooms-strip" class="px-2 space-y-1 overflow-y-auto max-h-56 shrink-0"></ul>
+
+        <div class="flex-1 min-h-0 overflow-y-auto">
         <div class="px-4 pt-4 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Participants</div>
-        <ul id="participants" class="px-2 space-y-1 overflow-y-auto"></ul>
+        <ul id="participants" class="px-2 space-y-1"></ul>
         <div id="blocked-box" class="hidden px-4 pt-3 text-xs text-slate-500">
           <div class="mb-1">Blocked on this device only</div>
           <ul id="blocked-list" class="space-y-1"></ul>
@@ -132,24 +120,46 @@
           <button id="btn-upgrade" class="mini-btn mt-2 hidden" title="Move this room to personal invites (one time)">🌳 Upgrade to personal invites</button>
         </div>
 
-        <div class="px-4 pt-5 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Call</div>
-        <div class="px-3 space-y-2">
-          <button id="btn-video" class="side-btn">📹&nbsp; Video call</button>
-          <button id="btn-audio" class="side-btn">🎙️&nbsp; Audio call</button>
-          <button id="btn-hangup" class="side-btn side-btn-danger hidden">📞&nbsp; Hang up</button>
-        </div>
-
         <div class="px-4 pt-5 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Games</div>
         <div class="px-3 space-y-2 pb-4">
           <button id="btn-chess" class="side-btn">♟️&nbsp; Play chess</button>
           <button id="btn-game" class="side-btn">⚡&nbsp; Start Blitz Quiz</button>
         </div>
+        </div>
 
-        <div class="mt-auto px-4 py-3 text-xs text-slate-600">P2P over Hyperswarm · E2E encrypted</div>
+        <div class="shrink-0 px-4 py-3 border-t border-slate-800 flex items-center gap-2 text-xs text-slate-500">
+          <span id="me-nick" class="text-sm text-slate-300 flex-1 truncate"></span>
+          <button type="button" id="btn-about" class="mini-btn" data-open-about title="About PearUp">About</button>
+        </div>
       </aside>
 
       <!-- center -->
       <main class="flex-1 flex flex-col min-w-0">
+        <!-- room header: avatar, name, details, tabs, calls, invite -->
+        <header id="room-header" class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 border-b border-slate-800 shrink-0">
+          <div id="room-avatar" class="room-avatar" aria-hidden="true"></div>
+          <div class="min-w-0 mr-2">
+            <button id="room-chip" type="button" title="Invite to this room"
+              class="block max-w-[16rem] truncate font-semibold text-base text-left hover:text-emerald-300 transition"></button>
+            <div id="conn-status" class="text-xs text-slate-400 flex items-center gap-2">
+              <span id="conn-dot" class="status-dot"></span><span id="conn-text">connecting…</span>
+            </div>
+          </div>
+          <nav class="hdr-tabs flex items-center gap-1">
+            <button id="tab-chat" class="tab-btn tab-active">💬 Chat</button>
+            <button id="tab-game" class="tab-btn">🎮 Games <span id="game-dot" class="hidden inline-block w-2 h-2 rounded-full bg-emerald-400 ml-1"></span></button>
+            <button id="tab-tree" class="tab-btn hidden">🌳 Invite tree <span id="tree-dot" class="hidden badge-alert"></span></button>
+          </nav>
+          <div class="flex-1"></div>
+          <div class="flex items-center gap-1.5">
+            <button id="btn-audio" type="button" class="hdr-icon-btn" title="Audio call" aria-label="Audio call">🎙️</button>
+            <button id="btn-video" type="button" class="hdr-icon-btn" title="Video call" aria-label="Video call">📹</button>
+            <button id="btn-hangup" type="button" class="hdr-icon-btn hdr-icon-danger hidden" title="Hang up" aria-label="Hang up">📞</button>
+            <button type="button" id="btn-invite" class="hdr-icon-btn" title="Invite someone (words, link and QR code)" aria-label="Invite">👤＋</button>
+            <button id="btn-leave" type="button" class="hdr-icon-btn hdr-icon-danger" title="Leave room" aria-label="Leave room">⎋</button>
+          </div>
+        </header>
+
         <!-- video strip (visible while a call is running) -->
         <section id="call-area" class="hidden border-b border-slate-800 p-3 shrink-0">
           <div id="tiles" class="flex gap-3 overflow-x-auto pb-1"></div>
@@ -159,13 +169,6 @@
             <span id="call-hint" class="text-xs text-slate-500 ml-2"></span>
           </div>
         </section>
-
-        <!-- tabs -->
-        <nav class="flex items-center gap-1 px-3 pt-2 shrink-0">
-          <button id="tab-chat" class="tab-btn tab-active">💬 Chat</button>
-          <button id="tab-game" class="tab-btn">🎮 Games <span id="game-dot" class="hidden inline-block w-2 h-2 rounded-full bg-emerald-400 ml-1"></span></button>
-          <button id="tab-tree" class="tab-btn hidden">🌳 Invite tree <span id="tree-dot" class="hidden badge-alert"></span></button>
-        </nav>
 
         <!-- chat panel -->
         <section id="chat-panel" class="flex-1 flex flex-col min-h-0 p-3">
