@@ -311,3 +311,14 @@ html, body {
 .pol-in { display: block; width: 100%; margin-top: 0.2rem; padding: 0.25rem 0.5rem; border-radius: 0.375rem; background: #1e293b; border: 1px solid #334155; color: #e2e8f0; }
 .chat-report { margin-left: 0.4rem; opacity: 0; font-size: 0.75rem; cursor: pointer; background: none; border: none; }
 .chat-msg:hover .chat-report { opacity: 0.8; }
+
+/* ---- room header and left column (UI redesign, step 1) */
+.room-avatar { width: 40px; height: 40px; border-radius: 9999px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 15px; font-weight: 700; color: #f1f5f9; background: #334155; }
+.hdr-tabs .tab-btn { border-radius: 9999px; border: 1px solid transparent; padding: 6px 14px; }
+.hdr-tabs .tab-active { background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.4); color: #f1f5f9; }
+.hdr-icon-btn { min-width: 36px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line);
+  font-size: 15px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; transition: border-color 0.15s, color 0.15s; }
+.hdr-icon-btn:hover { border-color: var(--accent); }
+.hdr-icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.hdr-icon-danger:hover { border-color: var(--danger); color: var(--danger); }
