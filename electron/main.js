@@ -1,7 +1,7 @@
 'use strict'
 
 /*
- * PearTalk — Electron main process (follows the hello-pear-electron template).
+ * PearUp — Electron main process (follows the hello-pear-electron template).
  *
  * Responsibilities:
  *  1. Boot the embedded Pear Runtime (P2P OTA updates, Bare workers, storage).
@@ -16,7 +16,7 @@
  *   --bootstrap <h:p> use a private/local HyperDHT bootstrap (dev/testing)
  */
 
-const { app, BrowserWindow, ipcMain, session, Menu, shell, dialog } = require('electron')
+const { app, BrowserWindow, ipcMain, session, Menu, shell, dialog, safeStorage } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
@@ -26,17 +26,40 @@ const pkg = require('../package.json')
 const author = require('../lib/author.json')
 const { flagValue, resolveStoragePath, ALREADY_RUNNING_MESSAGE, IDENTITY_LOAD_FAILED_MESSAGE } = require('./cli-args')
 const { makeSafeStorageCodec } = require('./safe-storage-codec')
+const { isLegacyDecryptArgv, runLegacyDecrypt } = require('./legacy-decrypt-cli')
+const { migrateDefaultProfile, reencryptDefaultProfileFiles } = require('./migrate-profile')
 
 // ---------------------------------------------------------------- CLI flags
 const argv = process.argv.slice(1)
 
+// Helper process: decrypt rooms/identity under the old app name (PearTalk)
+// and print JSON to stdout. Must run before whenReady so the Keychain /
+// libsecret identity is still "PearTalk".
+const isLegacyHelper = isLegacyDecryptArgv(process.argv)
+if (isLegacyHelper) {
+  runLegacyDecrypt({ app, safeStorage, argv: process.argv })
+}
+
 // A trailing bare digit is what `npm start 2` produces; treat it as
 // `--storage ./.instances/2`. Must set userData before taking the instance lock
 // so start:2 / start:3 / start:4 each get their own lock.
-const customStorage = resolveStoragePath(argv)
-if (customStorage) {
-  // Isolate the Chromium profile as well so multiple local instances can run.
-  app.setPath('userData', customStorage)
+const customStorage = isLegacyHelper ? null : resolveStoragePath(argv)
+if (!isLegacyHelper) {
+  if (customStorage) {
+    // Isolate the Chromium profile as well so multiple local instances can run.
+    app.setPath('userData', customStorage)
+  } else {
+    // First launch after the PearTalk → PearUp rename: copy the default
+    // profile (rooms, identity, bans, Local State) and leave the old folder.
+    try {
+      const migrated = migrateDefaultProfile({ appData: app.getPath('appData') })
+      if (migrated.migrated) {
+        console.log('[pearup] copied saved profile from ' + migrated.src + ' to ' + migrated.dest)
+      }
+    } catch (err) {
+      console.error('[pearup] profile migration:', err)
+    }
+  }
 }
 
 const updatesEnabled = argv.includes('--updates')
@@ -45,18 +68,23 @@ const updatesEnabled = argv.includes('--updates')
 // instead of the public bootstrap nodes. Handy for offline/same-machine testing.
 const bootstrap = flagValue(argv, '--bootstrap') || ''
 
+function smokeEnv () {
+  return process.env.CI || process.env.PEARUP_SMOKE || process.env.PEARTALK_SMOKE ||
+    process.env.PEARUP_NO_DIALOG || process.env.PEARTALK_NO_DIALOG
+}
+
 // One running app per profile (userData folder). A second `npm start` on the
 // default profile focuses the existing window instead of sharing the cache.
-const gotTheLock = app.requestSingleInstanceLock()
-if (!gotTheLock) {
+const gotTheLock = isLegacyHelper ? false : app.requestSingleInstanceLock()
+if (!isLegacyHelper && !gotTheLock) {
   // A modal dialog hangs headless CI / xvfb smokes; print instead there.
-  if (process.env.CI || process.env.PEARTALK_SMOKE || process.env.PEARTALK_NO_DIALOG) {
+  if (smokeEnv()) {
     console.error(ALREADY_RUNNING_MESSAGE)
   } else {
     dialog.showErrorBox('PearUp is already running', ALREADY_RUNNING_MESSAGE)
   }
   app.exit(0)
-} else {
+} else if (gotTheLock) {
   app.on('second-instance', () => {
     if (!win || win.isDestroyed()) return
     if (win.isMinimized()) win.restore()
@@ -101,19 +129,19 @@ function startWorker () {
       try {
         const msg = JSON.parse(line)
         sendToRenderer(msg)
-        // CI/packaging smoke test: PEARTALK_SMOKE=1 exits as soon as the Bare worker reports ready.
-        if (process.env.PEARTALK_SMOKE && msg.ev === 'worker-ready') {
+        // CI/packaging smoke test: PEARUP_SMOKE=1 (or PEARTALK_SMOKE=1) exits as soon as the Bare worker reports ready.
+        if ((process.env.PEARUP_SMOKE || process.env.PEARTALK_SMOKE) && msg.ev === 'worker-ready') {
           console.log('[smoke] worker-ready storage=' + (msg.storage || ''))
           setTimeout(() => app.quit(), 500)
         }
       } catch (err) {
-        console.error('[peartalk] bad worker message:', err)
+        console.error('[pearup] bad worker message:', err)
       }
     }
   })
 
   worker.on('error', (err) => {
-    console.error('[peartalk] worker error:', err)
+    console.error('[pearup] worker error:', err)
     sendToRenderer({ ev: 'worker-error', message: String(err && err.message || err) })
   })
 
@@ -128,7 +156,7 @@ function startWorker () {
   loadIdentitySeed()
     .then((seed) => { if (worker) worker.write(JSON.stringify({ cmd: 'set-identity', seed }) + '\n') })
     .catch((err) => {
-      console.error('[peartalk] identity:', err)
+      console.error('[pearup] identity:', err)
       try { if (worker) worker.write(JSON.stringify({ cmd: 'set-identity', error: String((err && err.message) || err) }) + '\n') } catch {}
       sendToRenderer({ ev: 'toast', text: IDENTITY_LOAD_FAILED_MESSAGE, level: 'error' })
     })
@@ -156,7 +184,7 @@ ipcMain.on('to-worker', (_event, msg) => {
   try {
     if (worker) worker.write(JSON.stringify(msg) + '\n')
   } catch (err) {
-    console.error('[peartalk] failed to write to worker:', err)
+    console.error('[pearup] failed to write to worker:', err)
   }
 })
 
@@ -364,7 +392,7 @@ async function createWindow () {
     dir: path.join(app.getPath('userData'), 'pear-runtime'),
     app: getAppPath()
   })
-  pear.on('error', (err) => console.error('[peartalk] pear runtime:', err))
+  pear.on('error', (err) => console.error('[pearup] pear runtime:', err))
   pear.updater.on('updating', () => sendToRenderer({ ev: 'updating' }))
   pear.updater.on('updated', async () => {
     sendToRenderer({ ev: 'updated' })
@@ -377,7 +405,7 @@ async function createWindow () {
     minWidth: 980,
     minHeight: 640,
     backgroundColor: '#0b0e14',
-    title: 'PearTalk',
+    title: 'PearUp',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -401,14 +429,31 @@ async function createWindow () {
   await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'))
 
   // Kick this off before the worker so Open existing room does not wait on it.
-  loadIdentitySeed().catch((err) => console.error('[peartalk] identity preload:', err))
+  loadIdentitySeed().catch((err) => console.error('[pearup] identity preload:', err))
   startWorker()
 }
 
 // ---------------------------------------------------------------- lifecycle
 // A second instance already called app.exit(); do not boot Pear or a window.
 if (gotTheLock) {
-  app.whenReady().then(() => { setupAbout(); return createWindow() })
+  app.whenReady().then(async () => {
+    // If rooms.json / identity.json were encrypted under "PearTalk Safe Storage"
+    // (macOS / Linux), decrypt them in a helper started under that name and
+    // write them again under "PearUp". On Windows the copied Local State is
+    // usually enough and this is a no-op. Also runs for --storage profiles,
+    // whose folders are not moved.
+    try {
+      await reencryptDefaultProfileFiles(app.getPath('userData'), makeCodec(), {
+        execPath: process.execPath,
+        appPath: app.getAppPath(),
+        packaged: app.isPackaged
+      })
+    } catch (err) {
+      console.error('[pearup] could not re-encrypt saved files after the rename:', err)
+    }
+    setupAbout()
+    return createWindow()
+  })
 
   app.on('window-all-closed', () => app.quit())
 

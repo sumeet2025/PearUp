@@ -1,4 +1,4 @@
-# 🍐 PearUp (PearTalk)
+# 🍐 PearUp
 
 A Keet-like **P2P room** app: chat, optional audio/video calls, and a **Games** tab. No accounts and no central game server — a private invite (6 words or a QR code) is all you share.
 
@@ -25,7 +25,7 @@ PearUp is a Keet-like P2P room app: chat, optional audio/video calls, and a Game
 
 - **Author:** [Sumeet](https://github.com/sumeet2025) ([github.com/sumeet2025](https://github.com/sumeet2025))
 - **Repository:** [github.com/sumeet2025/PearUp](https://github.com/sumeet2025/PearUp)
-- **License:** [Apache-2.0](LICENSE)
+- **License:** [MIT](LICENSE)
 - **Nostr:** `npub19dfd7w8zxfdfywqmqxpt92wq6tx4p0mvfqv6yuyg0cv9d7duj4uskuccks`
 - **Primal profile:** [primal.net/s](https://primal.net/s)
 - **Lightning:** `s@primal.net`
@@ -34,13 +34,13 @@ The in-app **About** dialog (button on the join screen and in the main header, a
 
 ## Versions
 
-This branch is **0.3.5**. See [CHANGELOG.md](CHANGELOG.md).
+This branch is **0.3.7**. See [CHANGELOG.md](CHANGELOG.md).
 
 Installed versions from `package-lock.json`:
 
 | Package | Version |
 |---|---|
-| PearUp | 0.3.5 |
+| PearUp | 0.3.7 |
 | electron | 45.6.0 |
 | pear-runtime | 1.4.0 |
 | bare-sidecar (embeds Bare 1.39.0) | 0.5.18 |
@@ -109,32 +109,30 @@ Ready-to-run installers are on the **[Releases page](https://github.com/sumeet20
 
 | Your computer | File to download |
 |---|---|
-| Windows 10 / 11 (64-bit) | `PearTalk-Setup-<version>-win-x64.exe` |
-| Mac with Apple Silicon (M1, M2, M3 and newer) | `PearTalk-<version>-mac-arm64.dmg` |
-| Mac with an Intel chip | `PearTalk-<version>-mac-x64.dmg` |
-| Linux, any distro (64-bit) | `PearTalk-<version>-linux-x86_64.AppImage` |
-| Linux, Debian / Ubuntu (64-bit) | `PearTalk-<version>-linux-amd64.deb` |
+| Windows 10 / 11 (64-bit) | `PearUp-Setup-<version>-win-x64.exe` |
+| Mac with Apple Silicon (M1, M2, M3 and newer) | `PearUp-<version>-mac-arm64.dmg` |
+| Mac with an Intel chip | `PearUp-<version>-mac-x64.dmg` |
+| Linux, any distro (64-bit) | `PearUp-<version>-linux-x86_64.AppImage` |
+| Linux, Debian / Ubuntu (64-bit) | `PearUp-<version>-linux-amd64.deb` |
 
-(`.zip` versions of the Mac app are there too.) Not sure which Mac you have? Apple menu, then **About This Mac**: "Chip: Apple M…" is Apple Silicon, "Processor: Intel" is Intel. The app is called **PearTalk** in the installers; it is PearUp.
-
-**These downloads are not code-signed.** A signing certificate (Windows) and an Apple Developer account (Mac) cost money each year, so for now your computer warns you the first time. The warning is expected and does not mean the file is damaged. Download only from this repository's Releases page.
+(`.zip` versions of the Mac app are there too.) Not sure which Mac you have? Apple menu, then **About This Mac**: "Chip: Apple M…" is Apple Silicon, "Processor: Intel" is Intel. **These downloads are not code-signed.** A signing certificate (Windows) and an Apple Developer account (Mac) cost money each year, so for now your computer warns you the first time. The warning is expected and does not mean the file is damaged. Download only from this repository's Releases page.
 
 ### First run on Windows
 
 1. Run the `.exe`. A blue **"Windows protected your PC"** (SmartScreen) window may appear.
 2. Click **More info**, then **Run anyway**.
-3. Follow the installer, then start **PearTalk** from the Start menu.
+3. Follow the installer, then start **PearUp** from the Start menu.
 
 ### First run on a Mac
 
-macOS Gatekeeper blocks apps from unidentified developers. Open the `.dmg` and drag **PearTalk** to Applications, then either:
+macOS Gatekeeper blocks apps from unidentified developers. Open the `.dmg` and drag **PearUp** to Applications, then either:
 
-- **Right-click** (or Control-click) PearTalk in Applications and choose **Open**, then **Open** again in the dialog; or
-- try to open it once, then go to **System Settings, Privacy & Security**, scroll down to the message about PearTalk and click **Open Anyway** (on macOS 15 and newer this is the way); or
+- **Right-click** (or Control-click) PearUp in Applications and choose **Open**, then **Open** again in the dialog; or
+- try to open it once, then go to **System Settings, Privacy & Security**, scroll down to the message about PearUp and click **Open Anyway** (on macOS 15 and newer this is the way); or
 - if macOS says the app is **"damaged and can't be opened"** (it adds a quarantine flag to downloads), clear the flag in Terminal and open it again:
 
   ```bash
-  xattr -dr com.apple.quarantine /Applications/PearTalk.app
+  xattr -dr com.apple.quarantine /Applications/PearUp.app
   ```
 
 You only have to do this once. The first time you start a call, macOS asks for camera and microphone permission.
@@ -144,8 +142,8 @@ You only have to do this once. The first time you start a call, macOS asks for c
 **AppImage** (works on most distros):
 
 ```bash
-chmod +x PearTalk-*-linux-x86_64.AppImage
-./PearTalk-*-linux-x86_64.AppImage
+chmod +x PearUp-*-linux-x86_64.AppImage
+./PearUp-*-linux-x86_64.AppImage
 ```
 
 If it complains about FUSE, install `libfuse2` (`sudo apt install libfuse2`; the package is `libfuse2t64` on Ubuntu 24.04 and newer), or run it with `--appimage-extract-and-run`. If it stops with a `chrome-sandbox` / "SUID sandbox" error (common on Ubuntu 24.04 and newer), run it once with `--no-sandbox`.
@@ -153,14 +151,16 @@ If it complains about FUSE, install `libfuse2` (`sudo apt install libfuse2`; the
 **.deb** (Debian, Ubuntu, Mint):
 
 ```bash
-sudo apt install ./PearTalk-<version>-linux-amd64.deb
+sudo apt install ./PearUp-<version>-linux-amd64.deb
 ```
 
-then start **PearTalk** from your applications menu.
+then start **PearUp** from your applications menu.
 
 ### Where your data lives
 
-Rooms, nicknames and your device identity are stored per user (Windows `%APPDATA%\PearTalk`, macOS `~/Library/Application Support/PearTalk`, Linux `~/.config/PearTalk`). Uninstalling the app does not delete them.
+Rooms, nicknames and your device identity are stored per user (Windows `%APPDATA%\PearUp`, macOS `~/Library/Application Support/PearUp`, Linux `~/.config/PearUp`). Uninstalling the app does not delete them.
+
+If you already used a build that stored data under **PearTalk**, the first launch of 0.3.7 copies that folder into the new PearUp location (saved rooms, device identity, bans and Chromium's `Local State`) and leaves the old folder in place as a backup. On macOS and Linux the OS keychain item is named after the app (`PearTalk Safe Storage` before, `PearUp Safe Storage` after); the app decrypts the copied files with the old name and writes them again under PearUp. On Windows the key lives in `Local State` inside the folder, so the copy is enough. Profiles started with `npm run start:2` (or `--storage`) stay in that folder and are not moved.
 
 ### Building the installers yourself
 
@@ -175,8 +175,8 @@ The files appear in `dist/`. electron-builder is configured in `electron-builder
 
 ```bash
 git checkout main && git pull
-git tag v0.3.5          # must equal package.json's version
-git push origin v0.3.5
+git tag v0.3.7          # must equal package.json's version
+git push origin v0.3.7
 ```
 
 The **Release** workflow builds all three platforms and attaches the files, with the matching `CHANGELOG.md` section as the notes. Pull requests run the same builds (without publishing) through the **Build** workflow.
@@ -314,6 +314,7 @@ One JSON object per line on each stream:
 |---|---|---|---|
 | `auth` | `proof` | direct | first message on every connection: proves the room secret (see [Security](#security)). Nothing else is accepted before it verifies |
 | `sys` | `hello` | direct | identify on a new connection; carries the device identity key and its signature for this connection, the room name and member limit, and the owner key this peer knows |
+| `sys` | `roster` | gossip | who is in the room; each member's own entry carries its device identity key and a signature over the room and member id, so members that are not directly connected still learn who it is |
 | `sys` | `bans` | gossip + on connect | the owner-signed, numbered ban list |
 | `sys` | `removed` | direct | tells a banned device why it was refused (carries the signed list) |
 | `sys` | `rotate` | gossip | owner-signed notice with the new room words (key change) |
@@ -388,7 +389,7 @@ Hyperswarm's connection keys change every time a room is opened, so they can't r
 A ban is tied to a device identity. **Someone who deletes their profile (or reinstalls) gets a new identity and is no longer banned**, and nothing without a server can stop that, because the room words are all a new device needs. The only complete way to lock a person out is to **change the room words**:
 
 - The owner presses **🔑 Kick & rotate words**. The app generates new words and sends them to everyone currently connected over the already authenticated, encrypted connections, signed by the owner. Members check the signature and the new room id, then **move to the new room automatically** (their saved entry is replaced; local blocks and the ban list come along).
-- Devices that were banned are no longer connected, so they never receive the new words. Members who were offline at that moment, or in the middle of a long network drop, don't get them either and need the new words from the owner.
+- Banned devices are not sent the new words. If a banned device is still connected (for example reached only through another member) and receives the notice anyway, it sees itself on the ban list, does not follow, and leaves. Members who were offline at that moment, or in the middle of a long network drop, don't get them either and need the new words from the owner.
 - To remove someone who came back with a new identity: ban their new identity (🔨), then rotate. That is the only way to guarantee they are out.
 
 ### Limits of owner control without a server

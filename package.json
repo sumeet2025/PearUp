@@ -1,9 +1,9 @@
 {
-  "name": "peartalk",
-  "productName": "PearTalk",
-  "version": "0.3.5",
+  "name": "pearup",
+  "productName": "PearUp",
+  "version": "0.3.7",
   "description": "P2P rooms with chat, calls and games — no server. Private word invites, Pear Runtime + Electron + Hyperswarm.",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "author": "Sumeet (https://github.com/sumeet2025)",
   "main": "electron/main.js",
   "updates": false,

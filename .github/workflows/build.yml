@@ -63,20 +63,20 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libfuse2t64 || sudo apt-get install -y -qq xvfb libfuse2
-          xvfb-run -a node scripts/smoke.mjs dist/linux-unpacked/peartalk --no-sandbox
+          xvfb-run -a node scripts/smoke.mjs dist/linux-unpacked/pearup --no-sandbox
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           ls dist dist/win-unpacked | head -40
-          node scripts/smoke.mjs dist/win-unpacked/PearTalk.exe
+          node scripts/smoke.mjs dist/win-unpacked/PearUp.exe
       - name: Smoke test (macOS)
         if: runner.os == 'macOS'
-        run: node scripts/smoke.mjs dist/mac-arm64/PearTalk.app/Contents/MacOS/PearTalk
+        run: node scripts/smoke.mjs dist/mac-arm64/PearUp.app/Contents/MacOS/PearUp
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PearTalk-${{ matrix.name }}
+          name: PearUp-${{ matrix.name }}
           path: |
             dist/*.exe
             dist/*.AppImage
