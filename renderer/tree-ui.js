@@ -251,7 +251,7 @@ function renderInspector (R, v, idx, ui) {
       : actBtn('Make admin', 'Admins can remove any branch and judge reports', () => send({ cmd: 'tree-role', target: n.ipk, role: 'admin' })))
   }
   if (v.canReport && n.ipk !== v.me && !n.banned && n.role !== 'owner') {
-    safe.push(actBtn('⚑ Flag', 'Report this member as spam', () => { if (confirm(`Report ${name} as spam?`)) send({ cmd: 'tree-report', target: n.ipk, reason: 'spam' }) }))
+    safe.push(actBtn('⚑ Flag', 'Report this member as spam', () => { if (confirm(`Report ${name} as spam?\n\nThe owner, the admins and the people who invited ${name} will see your report, and only they can see it was you.`)) send({ cmd: 'tree-report', target: n.ipk, reason: 'spam' }) }))
   }
   if (owner) {
     for (const p of n.removedBy) if (p.target === n.ipk) safe.push(actBtn('Undo removal', 'Let them (and anyone removed with them) back in', () => send({ cmd: 'tree-unprune', prune: p.prune })))
