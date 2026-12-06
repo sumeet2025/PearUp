@@ -371,9 +371,14 @@ test('a report is announced only to the people who judge it; the reporter alone 
     const n = fresh(p).filter((x) => /Reported as spam/.test(x)).length
     assert.equal(n, p === R ? 1 : 0, p.name + ' toasts: ' + fresh(p).join(' | '))
   }
-  // the judges get their own alert; everyone else gets nothing
-  for (const p of [O, A]) assert.ok(fresh(p).some((x) => /reported/.test(x) && /Reporter/.test(x)), p.name + ' alert')
-  for (const p of [Other, S]) assert.deepEqual(fresh(p).filter((x) => /report|spam|🚩/i.test(x)), [], p.name + ' hears nothing')
+  // judges get a badge (alerts in the tree view), not a toast; nobody else hears anything
+  for (const p of [O, A, Other, S]) {
+    assert.deepEqual(fresh(p).filter((x) => /report|spam|🚩|is here|are here|is back|lost connection| left$/i.test(x)), [], p.name + ' toasts: ' + fresh(p).join(' | '))
+  }
+  assert.equal(O.view().alerts.length, 1)
+  assert.equal(A.view().alerts.length, 1)
+  assert.equal(Other.view().alerts.length, 0)
+  assert.equal(S.view().alerts.length, 0)
   // the reported person's views never held the reporter or the report
   for (const p of [S, Other]) {
     const views = p.events.filter((e) => e.ev === 'tree' && e.room === p.treeRoom()).map((e) => e.view)
@@ -392,20 +397,59 @@ test('a report is announced only to the people who judge it; the reporter alone 
   assert.ok(!A.view().nodes.some((n) => n.ipk === R.ipk), 'the inviter still only sees their own branch')
 })
 
-test('joining a room with several people online shows one "are here" toast, not one per person', { timeout: 240000 }, async (t) => {
+test('creating an invite or filing a report does not retrigger presence or reconnect anyone', { timeout: 240000 }, async (t) => {
   const { mk } = await world(t)
   const O = mk('Owner')
   await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Busy' })
   await until(() => O.last('invite-created'), 20000)
+  const room = O.treeRoom()
   const ps = []
   for (let i = 1; i <= 3; i++) { const p = mk('P' + i); await joinWith(p, i === 1 ? O.last('invite-created') : await O.invite()); ps.push(p) }
-  await until(() => ps.every((p) => p.sees(O)) && O.sees(ps[0]), 40000)
+  await until(() => ps.every((p) => p.sees(O)) && [O, ...ps].every((a) => ps.every((b) => a === b || a.sees(b))), 40000, 'everyone sees everyone')
+  const all = [O, ...ps]
+
+  const presenceRe = /\b(is|are) here\b|\bis back\b|lost connection|\bleft\b/
+  const presence = (p, from) => p.events.slice(from).filter((e) => e.ev === 'toast' && presenceRe.test(e.text)).map((e) => e.text)
+  const onlineOf = (p) => (p.last('peers', (e) => e.room === p.treeRoom())?.peers || []).filter((m) => m.online !== false).map((m) => m.id).sort()
+  const snap = () => new Map(all.map((p) => [p, { ev: p.events.length, online: onlineOf(p), recs: p.view()?.recordCount || 0 }]))
+  const assertStable = (label, before) => {
+    for (const p of all) {
+      assert.deepEqual(presence(p, before.get(p).ev), [], p.name + ' presence after ' + label + ': ' + presence(p, before.get(p).ev).join(' | '))
+      assert.deepEqual(onlineOf(p), before.get(p).online, p.name + ' online set changed after ' + label)
+      for (const e of p.events.slice(before.get(p).ev).filter((x) => x.ev === 'peers' && x.room === p.treeRoom())) {
+        const nowOn = e.peers.filter((m) => m.online !== false).map((m) => m.id).sort()
+        assert.deepEqual(nowOn, before.get(p).online, p.name + ' roster changed after ' + label)
+      }
+    }
+  }
+
+  // joining a busy room also must not toast "X is here" on the people already there
+  const beforeJoin = snap()
   const N = mk('Newcomer')
   await joinWith(N, await O.invite())
-  await until(() => [O, ...ps].every((p) => N.sees(p)), 60000, 'newcomer sees everyone')
-  await sleep(3500)
-  const here = N.events.filter((e) => e.ev === 'toast' && /\b(is|are) here\b/.test(e.text)).map((e) => e.text)
-  assert.ok(here.length >= 1 && here.length <= 2, 'coalesced: ' + here.join(' | '))
-  const named = here.join(' ')
-  for (const nm of ['Owner', 'P1', 'P2', 'P3']) assert.ok(named.includes(nm) || /others?/.test(named), nm + ' covered')
+  await until(() => all.every((p) => N.sees(p) && p.sees(N)), 60000, 'newcomer is in')
+  await sleep(1500)
+  for (const p of all) {
+    assert.deepEqual(presence(p, beforeJoin.get(p).ev), [], p.name + ' presence when someone joins: ' + presence(p, beforeJoin.get(p).ev).join(' | '))
+  }
+  assert.deepEqual(N.events.filter((e) => e.ev === 'toast' && presenceRe.test(e.text)).map((e) => e.text), [], 'newcomer presence: ' + presence(N, 0).join(' | '))
+  all.push(N)
+
+  const beforeInv = snap()
+  await O.send({ cmd: 'invite-create', room, mode: 'standard' })
+  await until(() => all.every((p) => (p.view()?.recordCount || 0) > beforeInv.get(p).recs), 25000, 'invite record reached everyone')
+  await sleep(1500)
+  assertStable('invite', beforeInv)
+
+  const beforeRep = snap()
+  await ps[0].send({ cmd: 'tree-report', room, target: ps[1].ipk, reason: 'spam', text: 'buy coins' })
+  await until(() => O.view()?.alerts.length >= 1, 30000, 'owner sees the report')
+  await sleep(1500)
+  assertStable('report', beforeRep)
+  for (const p of all) {
+    if (p === ps[0]) continue
+    const spamToasts = p.events.slice(beforeRep.get(p).ev).filter((e) => e.ev === 'toast' && /report|spam|🚩/i.test(e.text)).map((e) => e.text)
+    assert.deepEqual(spamToasts, [], p.name + ' report toast: ' + spamToasts.join(' | '))
+  }
+  assert.ok(ps[0].events.slice(beforeRep.get(ps[0]).ev).some((e) => e.ev === 'toast' && /^Reported as spam/.test(e.text)), 'the reporter still gets the confirmation')
 })
