@@ -48,11 +48,16 @@ const ICE_SERVERS = [
 /* ---------------------------------------------------------------- helpers */
 const $ = (id) => document.getElementById(id)
 
+const MAX_TOASTS = 3 // at most this many show at once; the oldest goes first
 function toast (text, level = 'info') {
+  const box = $('toasts')
+  // the same message twice in a row only restarts the first one
+  for (const t of [...box.children]) if (t.textContent === text) t.remove()
   const el = document.createElement('div')
   el.className = 'toast' + (level === 'error' ? ' toast-error' : '')
   el.textContent = text
-  $('toasts').appendChild(el)
+  box.appendChild(el)
+  while (box.children.length > MAX_TOASTS) box.firstElementChild.remove()
   setTimeout(() => el.remove(), 4200)
 }
 
@@ -916,6 +921,7 @@ function renderTreeTab () {
 function treeNick (v, ipk) {
   const n = v.nodes.find((x) => x.ipk === ipk)
   if (n && n.nick) return n.nick
+  if (v.names && v.names[ipk]) return v.names[ipk] // people named in reports this device can read
   const live = (S.peers || []).find((p) => p.ident === ipk && p.nick)
   return live ? live.nick : ipk.slice(0, 8)
 }
@@ -1105,7 +1111,7 @@ function appendChat (msg) {
     rb.textContent = '🚩'
     rb.title = 'Report this message as spam'
     rb.onclick = () => {
-      if (!confirm(`Report this message from ${msg.nick} as spam?\n\nThe admins and the people who invited ${msg.nick} will see your report. Reports that the owner or an admin dismisses as not spam count against you.`)) return
+      if (!confirm(`Report this message from ${msg.nick} as spam?\n\nThe owner, the admins and the people who invited ${msg.nick} will see your report, and only they can see it was you. Reports that the owner or an admin dismisses as not spam count against you.`)) return
       send({ cmd: 'tree-report', target: msg.from, uid: msg.id, text: String(msg.text).slice(0, 200), reason: 'spam' })
     }
     meta.appendChild(rb)

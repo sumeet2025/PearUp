@@ -369,3 +369,7 @@ html, body {
 .tv-iacts { display: inline-flex; gap: 0.3rem; flex-shrink: 0; }
 .tv-iacts .mini-btn.danger { border-color: rgba(244, 63, 94, 0.45); color: #fda4af; }
 #tv-pane-invites, #tv-pane-reports, #tv-pane-rules, #tv-pane-log { padding-top: 0.5rem; }
+
+/* toasts: a column that never overlaps itself and never grows past the window */
+#toasts { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 2rem); overflow: hidden; pointer-events: none; }
+#toasts > * { margin: 0 !important; flex: 0 0 auto; pointer-events: auto; }
