@@ -346,3 +346,66 @@ test('a personal-invite link does not open a new empty room when no one accepts 
   await until(() => X.events.some((e) => e.ev === 'join-error'), 30000, 'joiner is told the invite was not accepted')
   assert.ok(!X.events.some((e) => e.ev === 'room-opened'), 'did not open a different room from the words')
 })
+
+test('a report is announced only to the people who judge it; the reporter alone gets the confirmation, nobody else learns who reported', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Quiet' })
+  await until(() => O.last('invite-created'), 20000)
+  const room = O.treeRoom()
+  const A = mk('A'); await joinWith(A, O.last('invite-created'))
+  const R = mk('Reporter'); await joinWith(R, await O.invite())
+  const Other = mk('Other'); await joinWith(Other, await O.invite())
+  const S = mk('S'); await joinWith(S, await A.invite())
+  await until(() => [A, R, Other, S].every((p) => p.view()?.recordCount === O.view()?.recordCount) && O.view().recordCount >= 8, 40000, 'everyone has the records')
+
+  const toastsOf = (p) => p.events.filter((e) => e.ev === 'toast').map((e) => e.text)
+  const before = new Map([O, A, R, Other, S].map((p) => [p, toastsOf(p).length]))
+  await R.send({ cmd: 'tree-report', room, target: S.ipk, reason: 'spam', text: 'buy coins' })
+  await until(() => A.view()?.alerts.length === 1 && O.view()?.alerts.length === 1, 30000, 'judges alerted')
+  await sleep(1500) // let it reach everyone
+
+  const fresh = (p) => toastsOf(p).slice(before.get(p))
+  assert.ok(fresh(R).some((x) => /^Reported as spam/.test(x)), 'the reporter gets the confirmation')
+  for (const p of [O, A, R, Other, S]) {
+    const n = fresh(p).filter((x) => /Reported as spam/.test(x)).length
+    assert.equal(n, p === R ? 1 : 0, p.name + ' toasts: ' + fresh(p).join(' | '))
+  }
+  // the judges get their own alert; everyone else gets nothing
+  for (const p of [O, A]) assert.ok(fresh(p).some((x) => /reported/.test(x) && /Reporter/.test(x)), p.name + ' alert')
+  for (const p of [Other, S]) assert.deepEqual(fresh(p).filter((x) => /report|spam|🚩/i.test(x)), [], p.name + ' hears nothing')
+  // the reported person's views never held the reporter or the report
+  for (const p of [S, Other]) {
+    const views = p.events.filter((e) => e.ev === 'tree' && e.room === p.treeRoom()).map((e) => e.view)
+    assert.ok(views.length > 0)
+    for (const v of views) {
+      assert.equal(v.reports.length, 0)
+      assert.equal(v.alerts.length, 0)
+      assert.ok(!v.log.some((e) => e.t === 'report'))
+      assert.ok(!JSON.stringify(v).includes(R.ipk), p.name + ' never sees the reporter in the tree view')
+    }
+  }
+  // the judges can read it, including the reporter's name
+  assert.equal(O.view().reports[0].by, R.ipk)
+  assert.equal(A.view().reports[0].by, R.ipk)
+  assert.equal(A.view().names[R.ipk], 'Reporter')
+  assert.ok(!A.view().nodes.some((n) => n.ipk === R.ipk), 'the inviter still only sees their own branch')
+})
+
+test('joining a room with several people online shows one "are here" toast, not one per person', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Busy' })
+  await until(() => O.last('invite-created'), 20000)
+  const ps = []
+  for (let i = 1; i <= 3; i++) { const p = mk('P' + i); await joinWith(p, i === 1 ? O.last('invite-created') : await O.invite()); ps.push(p) }
+  await until(() => ps.every((p) => p.sees(O)) && O.sees(ps[0]), 40000)
+  const N = mk('Newcomer')
+  await joinWith(N, await O.invite())
+  await until(() => [O, ...ps].every((p) => N.sees(p)), 60000, 'newcomer sees everyone')
+  await sleep(3500)
+  const here = N.events.filter((e) => e.ev === 'toast' && /\b(is|are) here\b/.test(e.text)).map((e) => e.text)
+  assert.ok(here.length >= 1 && here.length <= 2, 'coalesced: ' + here.join(' | '))
+  const named = here.join(' ')
+  for (const nm of ['Owner', 'P1', 'P2', 'P3']) assert.ok(named.includes(nm) || /others?/.test(named), nm + ' covered')
+})
