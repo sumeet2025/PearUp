@@ -513,10 +513,10 @@ function onRoomEvent (R, msg) {
       if (isActive) sysLine('🔑 The room key changed. Removed members can no longer reach the room.')
       break
     case 'invite-created':
-      R.lastInvite = msg
+      if (!msg.group) R.lastInvite = msg // the room name and Invite button only ever reuse a personal invite
       ;(R.inviteMsgs || (R.inviteMsgs = {}))[msg.id] = msg
       R._creatingInvite = 0
-      if (isActive) { openInvite(); renderTree() }
+      if (isActive) { openInvite(msg); renderTree() }
       break
     case 'join-error':
       // the join failed and no room was opened: show why on the home screen
@@ -659,13 +659,20 @@ function treeInviteIsOpen (R, inv) {
   return !!(inv.exp && inv.exp > Date.now())
 }
 
-async function openInvite () {
+// `shown`: an invite message to show (a new one, or Show on a row). Without it,
+// the room name and Invite button show the last open personal invite or make one.
+async function openInvite (shown) {
   const R = activeRoom()
   if (!R) return
+  if (shown && !shown.phrase) shown = null // a click event
+  let inv = null
   if (R.kind === 'tree') {
     // never hand out a used, expired, or leftover shared-words link
-    if (treeInviteIsOpen(R, R.lastInvite)) {
-      S.modalInvite = { phrase: R.lastInvite.phrase, link: R.lastInvite.link }
+    inv = shown && treeInviteIsOpen(R, shown) ? shown : (!shown && treeInviteIsOpen(R, R.lastInvite) ? R.lastInvite : null)
+    if (inv) {
+      S.modalInvite = { phrase: inv.phrase, link: inv.link }
+    } else if (shown) {
+      return toast('That invite is not open any more.')
     } else if (R.tree && !R.tree.canInvite) {
       switchTab('tree')
       return toast("You can't create invites in this room right now.")
@@ -680,7 +687,7 @@ async function openInvite () {
     if (!R.invite) return
     S.modalInvite = { phrase: R.invite, link: 'pearup://join/' + R.invite.split(' ').join('-') }
   }
-  $('invite-title').textContent = 'Invite to ' + roomTitle(R)
+  $('invite-title').textContent = (inv && inv.group ? 'Group link for ' : 'Invite to ') + roomTitle(R)
   const grid = $('invite-words')
   grid.innerHTML = ''
   if (R.kind === 'short') {
@@ -696,7 +703,11 @@ async function openInvite () {
   } else {
     const words = S.modalInvite.phrase.split(' ')
     $('invite-sub').textContent = `${words.length} words · ${words.length === 12 ? 128 : 66} bits of randomness` +
-      (R.kind === 'tree' ? ` · personal invite, works once, valid until ${new Date(R.lastInvite.exp).toLocaleString()}` : '')
+      (R.kind === 'tree' && inv
+        ? (inv.group
+            ? ` · Group link · ${inv.limit > 0 ? `up to ${inv.limit} people` : 'any number of people'} · until ${new Date(inv.exp).toLocaleString()}`
+            : ` · personal invite, works once, valid until ${new Date(inv.exp).toLocaleString()}`)
+        : '')
     grid.className = 'invite-grid mb-3' + (words.length === 12 ? ' words12' : '')
     words.forEach((w, i) => {
       const d = document.createElement('div')
@@ -758,7 +769,7 @@ function decodeQr (imageData) {
 }
 
 function applyScanned (text) {
-  $('invite-input').value = String(text).slice(0, 600)
+  $('invite-input').value = String(text).slice(0, 2400) // a link with its ticket is about 800 characters
   $('allow-short').checked = false
   onInviteInput()
   toast('Invite scanned.')
@@ -902,8 +913,9 @@ function upgradeRoom () {
   send({ cmd: 'upgrade-room' })
 }
 
-function createTreeInvite (mode, ttl) {
-  send({ cmd: 'invite-create', mode, ...(ttl ? { ttl } : {}) })
+// group: a use limit (0 = no limit) makes it a group link (owner and admins only)
+function createTreeInvite (mode, ttl, group) {
+  send({ cmd: 'invite-create', mode, ...(ttl ? { ttl } : {}), ...(group != null ? { group } : {}) })
 }
 
 function savePolicy () {

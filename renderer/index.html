@@ -204,6 +204,31 @@
                   <button type="button" id="tree-invite-6" class="ctl-btn flex-1">6 words</button>
                   <button type="button" id="tree-invite-12" class="ctl-btn flex-1">12 words</button>
                 </div>
+                <!-- group link: owner and admins only -->
+                <div id="tv-group-box" class="tv-group hidden">
+                  <div class="tv-group-h">Group link <span class="text-slate-500">· owner and admins</span></div>
+                  <div class="text-xs text-slate-500 mb-1">Many people can join with the same words. Each goes under you.</div>
+                  <label class="text-xs text-slate-400">Up to
+                    <select id="group-limit" class="pol-in">
+                      <option value="5">5 people</option>
+                      <option value="10" selected>10 people</option>
+                      <option value="25">25 people</option>
+                      <option value="50">50 people</option>
+                      <option value="0">No limit</option>
+                    </select>
+                  </label>
+                  <label class="text-xs text-slate-400 block mt-1">Valid for
+                    <select id="group-ttl" class="pol-in">
+                      <option value="86400000">1 day</option>
+                      <option value="604800000" selected>7 days</option>
+                      <option value="2592000000">30 days</option>
+                    </select>
+                  </label>
+                  <div class="flex gap-2 mt-2">
+                    <button type="button" id="group-invite-6" class="ctl-btn flex-1">6 words</button>
+                    <button type="button" id="group-invite-12" class="ctl-btn flex-1">12 words</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

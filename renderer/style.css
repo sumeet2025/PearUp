@@ -323,6 +323,15 @@ html, body {
 .tv-new { position: relative; }
 .tv-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; width: 14rem; padding: 0.6rem; border-radius: 0.6rem; background: #0f172a; border: 1px solid #334155; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
 .tv-menu .ctl-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.tv-menu { width: 16rem; }
+.tv-group { margin-top: 0.7rem; padding-top: 0.6rem; border-top: 1px solid #334155; }
+.tv-group-h { font-size: 0.8rem; font-weight: 600; color: #e2e8f0; margin-bottom: 0.15rem; }
+.tv-invite.group { flex-direction: column; align-items: stretch; border-color: rgba(52, 211, 153, 0.35); }
+.tv-invite .tv-irow { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.tv-invite .tv-tag { display: inline-block; margin-right: 0.4rem; padding: 0 0.4rem; border-radius: 0.3rem; background: rgba(52, 211, 153, 0.15); color: #6ee7b7; font-size: 0.7rem; font-weight: 600; }
+.tv-invite .tv-uses { font-size: 0.72rem; color: #94a3b8; }
+.tv-invite .tv-meter { height: 4px; border-radius: 2px; background: #1e293b; overflow: hidden; }
+.tv-invite .tv-meter > i { display: block; height: 100%; background: #34d399; }
 .tv-status { padding: 0.35rem 0.75rem; font-size: 0.75rem; color: #94a3b8; flex-shrink: 0; }
 .tv-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0.75rem 0.75rem; container-type: inline-size; }
 .tv-work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); gap: 0.75rem; align-items: start; }
