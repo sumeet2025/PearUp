@@ -57,7 +57,7 @@ export async function joinedPair (testnet, invite = newInvite(), opts = {}) {
   const a = makePeer(testnet, 'Ada')
   const b = makePeer(testnet, 'Grace')
   await Promise.all([
-    a.send({ cmd: 'join', invite, nick: 'Ada', ...(opts.a || {}) }),
+    a.send({ cmd: 'join', invite, nick: 'Ada', owner: true, ...(opts.a || {}) }),
     b.send({ cmd: 'join', invite, nick: 'Grace', ...(opts.b || {}) })
   ])
   const sees = (p, id) => (e) => e.ev === 'peers' && e.peers.some((m) => m.id === id)

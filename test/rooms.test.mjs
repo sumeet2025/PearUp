@@ -82,7 +82,7 @@ test('the manager keeps several rooms open at once and tags every event with its
 
   const inv1 = newInvite()
   const inv2 = newInvite('high')
-  await mgr.command({ cmd: 'join', invite: inv1, nick: 'Ada', name: 'One' })
+  await mgr.command({ cmd: 'join', invite: inv1, nick: 'Ada', name: 'One', owner: true })
   await mgr.command({ cmd: 'create', nick: 'Ada', name: 'Two', max: 3, strength: 'high' })
   const opened = events.filter((e) => e.ev === 'room-opened')
   assert.equal(opened.length, 2)

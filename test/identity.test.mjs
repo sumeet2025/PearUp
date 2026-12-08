@@ -34,7 +34,7 @@ test('a local block follows the device identity: it survives rejoin, a new name 
   const b = makePeer(testnet, 'B', { identity: idB })
   const live = [a, b]
   t.after(() => destroyAll(live, testnet))
-  await a.send({ cmd: 'join', invite, nick: 'user3' })
+  await a.send({ cmd: 'join', invite, nick: 'user3', owner: true })
   await b.send({ cmd: 'join', invite, nick: 'user4' })
   await until(() => sees(a, 'user4'), 20000, 'user4 seen')
   const entry = peerByNick(a, 'user4')
@@ -62,7 +62,7 @@ test('a local block follows the device identity: it survives rejoin, a new name 
   await a.room.destroy()
   const a2 = makePeer(testnet, 'A2')
   live.push(a2)
-  await a2.send({ cmd: 'join', invite, nick: 'user3', blocked: blocked.list })
+  await a2.send({ cmd: 'join', invite, nick: 'user3', blocked: blocked.list, saved: true })
   await sleep(6000)
   assert.ok(!everSaw(a2, 'user4-again'))
   assert.ok(!sees(a2, 'user4-again'))
@@ -204,7 +204,7 @@ test('a saved ban list is applied on every connection even when the owner is not
   const list = { v: 1, room: roomId, owner: idO.id, seq: 3, ts: Date.now(), bans: [{ ipk: idV.id, nick: 'user4', ts: Date.now() }] }
   const sig = signBans(idO, list)
   // what the app restores from the saved room: pinned owner key + signed list
-  await p.send({ cmd: 'join', invite, nick: 'member', ownerKey: idO.id, bans: { list, sig } })
+  await p.send({ cmd: 'join', invite, nick: 'member', ownerKey: idO.id, bans: { list, sig }, saved: true })
   assert.deepEqual(p.room.bans, [idV.id])
   await v.send({ cmd: 'join', invite, nick: 'user4' })
   await v.waitFor((e) => e.ev === 'removed', 30000, 'refused by the restored ban list')
@@ -213,7 +213,7 @@ test('a saved ban list is applied on every connection even when the owner is not
   // a saved list with a bad signature is not trusted
   const p2 = makePeer(testnet, 'P2')
   t.after(async () => { try { await p2.room.destroy() } catch {} })
-  await p2.send({ cmd: 'join', invite: newInvite(), nick: 'member', ownerKey: idO.id, bans: { list: { ...list, room: 'deadbeef' }, sig } })
+  await p2.send({ cmd: 'join', invite: newInvite(), nick: 'member', ownerKey: idO.id, bans: { list: { ...list, room: 'deadbeef' }, sig }, saved: true })
   assert.deepEqual(p2.room.bans, [])
 })
 
