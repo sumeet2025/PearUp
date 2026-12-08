@@ -181,7 +181,7 @@ function doJoin () {
   const text = $('invite-input').value.trim()
   if (!text) return setJoinStatus('Paste the invite words (or scan the QR code).', true)
   S.pendingActivate = '*'
-  setJoinStatus('Joining…')
+  setJoinStatus('Looking for the room…')
   if ($('allow-short').checked) {
     window.app.send({ cmd: 'join', nick, code: text, allowShort: true })
   } else {
@@ -200,7 +200,7 @@ function openSaved (rec, { activate = true } = {}) {
   window.app.send({
     cmd: 'join', nick,
     ...(rec.kind === 'tree' ? { tree: rec.tree } : rec.kind === 'short' ? { code: rec.invite, allowShort: true } : { invite: rec.invite }),
-    owner: rec.owner, name: rec.name, max: rec.max, blocked: rec.blocked,
+    owner: rec.owner, name: rec.name, max: rec.max, blocked: rec.blocked, saved: true,
     ownerKey: rec.ownerKey || undefined, bans: rec.bans || undefined
   })
 }
@@ -517,6 +517,13 @@ function onRoomEvent (R, msg) {
       ;(R.inviteMsgs || (R.inviteMsgs = {}))[msg.id] = msg
       R._creatingInvite = 0
       if (isActive) { openInvite(); renderTree() }
+      break
+    case 'join-error':
+      // the join failed and no room was opened: show why on the home screen
+      S.pendingActivate = null
+      setJoinStatus(msg.error, true)
+      $('invite-hint').textContent = msg.error
+      $('invite-hint').className = 'text-xs h-4 mt-1 mb-2 text-rose-400'
       break
     case 'room-closed':
       closedRoom(R, msg)

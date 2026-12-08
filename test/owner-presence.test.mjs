@@ -59,12 +59,12 @@ test('a saved room whose owner key is this device restores owner rights even if 
   const mk = (n) => { const p = makePeer(testnet, n, { identity: me }); live.push(p); return p }
 
   const o = mk('saved owner:false')
-  await o.send({ cmd: 'join', invite, nick: 'owner', owner: false, name: 'TestRoom', ownerKey: me.id })
+  await o.send({ cmd: 'join', invite, nick: 'owner', owner: false, name: 'TestRoom', ownerKey: me.id, saved: true })
   assert.equal(o.events.find((e) => e.ev === 'room-opened').iAmOwner, true)
   await o.room.destroy()
 
   const o2 = mk('restore later')
-  await o2.send({ cmd: 'join', invite, nick: 'owner', name: 'TestRoom' })
+  await o2.send({ cmd: 'join', invite, nick: 'owner', name: 'TestRoom', saved: true })
   assert.equal(o2.events.find((e) => e.ev === 'room-opened').iAmOwner, false)
   await o2.send({ cmd: 'restore', ownerKey: me.id })
   assert.equal([...o2.events].reverse().find((e) => e.ev === 'status').iAmOwner, true)
@@ -72,7 +72,7 @@ test('a saved room whose owner key is this device restores owner rights even if 
   // someone else's owner key never makes us the owner
   const m = makePeer(testnet, 'member', { identity: generateIdentity() })
   live.push(m)
-  await m.send({ cmd: 'join', invite, nick: 'member', owner: false, ownerKey: me.id })
+  await m.send({ cmd: 'join', invite, nick: 'member', owner: false, ownerKey: me.id, saved: true })
   assert.equal(m.events.find((e) => e.ev === 'room-opened').iAmOwner, false)
 })
 

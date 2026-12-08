@@ -453,3 +453,71 @@ test('creating an invite or filing a report does not retrigger presence or recon
   }
   assert.ok(ps[0].events.slice(beforeRep.get(ps[0]).ev).some((e) => e.ev === 'toast' && /^Reported as spam/.test(e.text)), 'the reporter still gets the confirmation')
 })
+
+test('a used personal invite, typed as words or as a link without its ?t= part, fails and opens no room', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'BestRoom1' })
+  await until(() => O.last('invite-created'), 20000)
+  const room = O.treeRoom()
+  const inv = O.last('invite-created')
+  const A = mk('User5')
+  assert.equal(await joinWith(A, inv), room, 'the first person with the words gets in')
+  await until(() => A.sees(O), 25000)
+
+  const opened = (p) => p.events.filter((e) => e.ev === 'room-opened')
+  const failed = (p) => p.events.filter((e) => e.ev === 'join-error')
+  const MSG = "This invite was already used, has expired, or isn't valid. Ask for a new one."
+
+  // words only, typed into the join field (the invite is used up, members are online)
+  const X = mk('User6')
+  await X.send({ cmd: 'join', nick: 'User6', invite: inv.phrase })
+  await until(() => failed(X).length > 0, 45000, 'words of a used invite are refused')
+  assert.equal(failed(X)[0].error, MSG)
+  assert.equal(opened(X).length, 0, 'no new room from used words')
+
+  // a link whose ?t= part was deleted
+  const stripped = inv.link.replace(/\?.*$/, '')
+  assert.ok(!stripped.includes('?'))
+  const Y = mk('User7')
+  await Y.send({ cmd: 'join', nick: 'User7', invite: stripped })
+  await until(() => failed(Y).length > 0, 45000, 'stripped link is refused')
+  assert.equal(failed(Y)[0].error, MSG)
+  assert.equal(opened(Y).length, 0, 'no new room from a stripped link')
+
+  // the full link of a used invite
+  const Z = mk('User8')
+  await Z.send({ cmd: 'join', nick: 'User8', invite: inv.link })
+  await until(() => failed(Z).length > 0, 45000, 'full link of a used invite is refused')
+  assert.equal(opened(Z).length, 0)
+
+  // two people with the same (used) words at the same time must not find each other
+  const P = mk('P'); const Q = mk('Q')
+  await Promise.all([
+    P.send({ cmd: 'join', nick: 'P', invite: inv.phrase }),
+    Q.send({ cmd: 'join', nick: 'Q', invite: inv.phrase })
+  ])
+  await until(() => failed(P).length > 0 && failed(Q).length > 0, 45000, 'both refused')
+  assert.equal(opened(P).length + opened(Q).length, 0, 'two lookers do not start a room together')
+  assert.equal(O.treeRoom(), room)
+})
+
+test('words of an open personal invite still get in without the link part, and nobody online means a clear error', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Open' })
+  await until(() => O.last('invite-created'), 20000)
+  const room = O.treeRoom()
+  const inv = await O.invite()
+  const A = mk('A')
+  assert.equal(await joinWith(A, { phrase: inv.phrase }), room, 'plain words reach the room while a member is online')
+
+  // an invite nobody can serve any more (everyone left)
+  const inv2 = await O.invite()
+  await O.send({ cmd: 'leave', room })
+  await A.send({ cmd: 'leave', room })
+  const X = mk('X')
+  await X.send({ cmd: 'join', nick: 'X', invite: inv2.phrase })
+  await until(() => X.events.some((e) => e.ev === 'join-error'), 45000, 'told nobody accepted')
+  assert.ok(!X.events.some((e) => e.ev === 'room-opened'), 'no room opened')
+})
