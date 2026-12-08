@@ -241,6 +241,32 @@ In 0.3.3–0.3.4 a single window could also show "Could not load your saved devi
 2. In window B, pick a nickname, paste the **same words** (or the `pearup://` link, or use **Scan QR**), click **Join room**. Within a few seconds both sidebars should list two participants.
 3. Chat both ways, then play chess (below).
 
+#### Several windows from one terminal: `npm run multi`
+
+Instead of opening one terminal per window, start them all from one terminal:
+
+```bash
+npm run multi -- Admin User2 User3 User4   # one window per name
+npm run multi -- 4                         # 4 windows labelled 1, 2, 3, 4
+```
+
+- Every log line starts with the window's name in its own colour, e.g. `[User2] …`.
+- Each window's title bar shows its name (`PearUp — User2`), and so does a small "Window: …" tag on the start screen and at the bottom of the sidebar. Plain `npm start 3` shows `PearUp — 3` too.
+- The windows open slightly offset from each other, so they don't stack exactly (`--no-cascade` turns that off).
+- **Ctrl+C** in that terminal closes all the windows. Closing one app window only stops that one; the others keep running.
+- Extra flags are passed to every window, e.g. `npm run multi -- 3 --bootstrap 127.0.0.1:49736`.
+
+Which saved profile (identity, rooms) each window uses:
+
+| Command | Profile folder |
+|---|---|
+| `npm start` | the default profile |
+| `npm start 2` … `npm start 9` | `./.instances/2` … `./.instances/9` |
+| `npm run multi -- 4` | window **1** = the default profile (same as `npm start`); windows **2**, **3**, **4** = `./.instances/2` … `./.instances/4` (same as `npm start 2` …) |
+| `npm run multi -- Admin User2` | `./.instances/Admin`, `./.instances/User2` (made from the name, so rerunning with the same names reuses the same identities) |
+
+So if you tested before with `npm start`, `npm start 2`, …, `npm run multi -- 4` brings back those same test identities. Named windows are new profiles unless the name is a single digit 2–9.
+
 On some systems (notably Windows) two local windows can't share one webcam. Use **Audio call** for a same-machine call test, or run the two instances on two machines for video.
 
 ### Two machines

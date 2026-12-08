@@ -19,7 +19,8 @@
     "dist:linux": "node ./node_modules/electron-builder/cli.js --linux --publish never",
     "dist:win": "node ./node_modules/electron-builder/cli.js --win --publish never",
     "dist:mac": "node ./node_modules/electron-builder/cli.js --mac --publish never",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "multi": "node scripts/multi.js"
   },
   "dependencies": {
     "@scure/bip39": "^2.4.0",

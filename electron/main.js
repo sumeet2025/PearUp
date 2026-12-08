@@ -14,6 +14,8 @@
  *                     instances on one machine, each with its own identity)
  *   --updates         opt into P2P OTA updates (disabled by default in dev)
  *   --bootstrap <h:p> use a private/local HyperDHT bootstrap (dev/testing)
+ *   --name <label>    label shown in the window title ("PearUp — <label>")
+ *   --window-position x,y  where to put the window (used by `npm run multi`)
  */
 
 const { app, BrowserWindow, ipcMain, session, Menu, shell, dialog, safeStorage } = require('electron')
@@ -24,7 +26,15 @@ const PearRuntime = require('pear-runtime')
 const QRCode = require('qrcode')
 const pkg = require('../package.json')
 const author = require('../lib/author.json')
-const { flagValue, resolveStoragePath, ALREADY_RUNNING_MESSAGE, IDENTITY_LOAD_FAILED_MESSAGE } = require('./cli-args')
+const {
+  flagValue,
+  resolveStoragePath,
+  resolveInstanceLabel,
+  windowTitleFor,
+  parseWindowPosition,
+  ALREADY_RUNNING_MESSAGE,
+  IDENTITY_LOAD_FAILED_MESSAGE
+} = require('./cli-args')
 const { makeSafeStorageCodec } = require('./safe-storage-codec')
 const { isLegacyDecryptArgv, runLegacyDecrypt } = require('./legacy-decrypt-cli')
 const { migrateDefaultProfile, reencryptDefaultProfileFiles } = require('./migrate-profile')
@@ -67,6 +77,12 @@ const updatesEnabled = argv.includes('--updates')
 // --bootstrap host:port[,host:port]  use a private HyperDHT (e.g. `npm run testnet`)
 // instead of the public bootstrap nodes. Handy for offline/same-machine testing.
 const bootstrap = flagValue(argv, '--bootstrap') || ''
+
+// Label for this copy (e.g. "User2" or "3"), shown in the window title.
+// `--name <label>`, or the folder name when the profile is ./.instances/<x>.
+const instanceLabel = isLegacyHelper ? null : resolveInstanceLabel(argv, customStorage)
+const windowTitle = windowTitleFor(instanceLabel)
+const windowPosition = isLegacyHelper ? null : parseWindowPosition(flagValue(argv, '--window-position'))
 
 function smokeEnv () {
   return process.env.CI || process.env.PEARUP_SMOKE || process.env.PEARTALK_SMOKE ||
@@ -334,6 +350,8 @@ function setupAbout () {
 }
 
 ipcMain.handle('about', () => collectAbout())
+// The label of this copy, for the small "Window: …" note in the sidebar.
+ipcMain.handle('instance-label', () => instanceLabel)
 ipcMain.handle('open-external', (_e, url) => {
   if (typeof url === 'string' && ALLOWED_EXTERNAL.has(url)) return shell.openExternal(url)
   return false
@@ -406,7 +424,7 @@ async function createWindow () {
     minWidth: 980,
     minHeight: 640,
     backgroundColor: '#0b0e14',
-    title: 'PearUp',
+    title: windowTitle,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -414,6 +432,17 @@ async function createWindow () {
       nodeIntegration: false,
       sandbox: false
     }
+  })
+
+  if (windowPosition) win.setPosition(windowPosition.x, windowPosition.y)
+
+  // The page sets its own <title> (and adds an unread count like "(2) PearUp").
+  // Keep our title instead, so the label stays visible, but carry the unread
+  // count over.
+  win.on('page-title-updated', (event, pageTitle) => {
+    event.preventDefault()
+    const unread = /^\((\d+)\)\s/.exec(pageTitle || '')
+    win.setTitle(unread ? `(${unread[1]}) ${windowTitle}` : windowTitle)
   })
 
   // Grant camera/microphone to our own renderer (required for calls).

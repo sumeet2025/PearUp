@@ -9,6 +9,7 @@
  *   window.app.openExternal(url)-> open an allow-listed https URL
  *   window.app.rooms(op, arg)   -> saved rooms list (list/upsert/touch/forget/...)
  *   window.app.inviteQr(link)   -> PNG data URL of a pearup://join/... QR
+ *   window.app.getInstanceLabel()-> label of this copy ("User2"), or null
  *   window.app.platform         -> process.platform
  *   window.app.versions         -> { electron, chrome }
  */
@@ -40,6 +41,10 @@ contextBridge.exposeInMainWorld('app', {
 
   inviteQr (link) {
     return ipcRenderer.invoke('invite-qr', link)
+  },
+
+  getInstanceLabel () {
+    return ipcRenderer.invoke('instance-label')
   },
 
   platform: process.platform,
