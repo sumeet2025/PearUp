@@ -127,7 +127,7 @@ I don't want one checkmark that means different things. Proposed levels, shown d
 | 3. **Verified by you** | green ✓✓ / shield, "Verified by you" | You compared safety numbers or scanned their QR in person, or confirmed on a call. Stored only on your device. | Applies only for you. Others don't see it. |
 | (later) **Vouched** | "Vouched by 3 members you trust" | Members you verified signed "I vouch for this npub" messages in the room. | Trust is only as good as those members. |
 
-The plain checkmark on the first version of the idea is deliberately reserved for levels 2 and 3. A bare "key linked" icon is not a checkmark, because impostors get it for free.
+I'm deliberately keeping the green checkmark for levels 2 and 3. A bare "key linked" icon is not a checkmark, because impostors get it for free.
 
 **Impersonation defences**
 - **Same-name warning.** If two members in a room show the same display name with different keys, both get a warning and a different colour. A member whose name matches someone you verified, but with a different key, gets a red "not the person you verified".
@@ -141,7 +141,7 @@ The plain checkmark on the first version of the idea is deliberately reserved fo
 - **Invite tree.** Tree members stay identified by device key, so nothing in the signed log breaks. Bindings come as separate signed messages first. When the points system needs them, a compact `bind` record (npub, event id) can be added to the tree log so everyone computes the same thing from the same log.
 - **Second device without a new invite.** The tree already has an `adopt` record kind. A second device with a valid binding to an npub that is already in the room, approved by an existing device of that npub, could be adopted without using a new invite. Details in its own step.
 - **Reports and bans.** Today a ban is against a device key, so a new install escapes it. If a banned device was bound to an npub, members can refuse any new device bound to the **same npub**. But an npub is free to create, so this only stops the lazy case. I don't want to oversell it as ban-evasion protection. The invite tree (a new person still needs an inviter who is accountable for them) stays the real defence.
-- **Points system (PPG-8, not built yet).** Scores should belong to the person, so reinstalling or adding a device doesn't reset or split them: score follows the npub when a binding exists, otherwise the device key. To keep a fresh key from being a free reset, a new unbound key starts at the same 100 but with the lowest trust (cannot judge reports) until it has some history. That needs a decision when the points PR is built, so this PR only reserves the idea.
+- **Points system (not built yet).** Scores should belong to the person, so reinstalling or adding a device doesn't reset or split them: score follows the npub when a binding exists, otherwise the device key. To keep a fresh key from being a free reset, a new unbound key starts at the same 100 but with the lowest trust (cannot judge reports) until it has some history. That needs a decision when the points PR is built, so this PR only reserves the idea.
 - **Spam reports stay sealed.** Reporter identity must still be hidden. Profiles and badges must never reveal who reported whom. Sealed reports keep using device keys; the badge system never touches them.
 - **Privacy of the npub itself.** A Nostr key is public and can be linked across rooms and to the person's Nostr posts. So showing the npub in a room is **opt-in per room**, with a clear note: "Everyone in this room can see this key and can link it to your Nostr profile."
 
@@ -202,6 +202,6 @@ Nothing below is built yet. I'll tick these as I go, and not start step 1 until 
 - [ ] **9. Sealed direct messages.** Seal to the recipient's bound device keys, a DM view, honest wording about forward secrecy.
 - [ ] **10. Add a second device.** Use the existing `adopt` record so a device bound to an npub already in the room joins without a new invite.
 - [ ] **11. Vouches.** Signed "I vouch for this npub" messages and a count shown to people who trust the voucher.
-- [ ] **12. Tree, bans and points integration.** `bind` record in the tree log, scores and bans follow the npub, after the points PR (PPG-8) lands.
+- [ ] **12. Tree, bans and points integration.** `bind` record in the tree log, scores and bans follow the npub, after the points system PR lands.
 
 Each step gets tests and a README/CHANGELOG note, and I'll test screens on two machines before asking for review. Nothing here changes `main` until I say so.
