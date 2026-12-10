@@ -32,7 +32,7 @@ test('the dialog offers a personal invite, and a group link only to the owner an
   assert.match(html, /id="inv-type-group"[^>]*class="[^"]*hidden/)
   assert.match(app, /classList\.toggle\('hidden', !staff\)[^\n]*group links: owner and admins only/)
   // each group choice reaches the worker as a group limit; personal ones do not
-  assert.match(app, /createTreeInvite\(mode, Number\(\$\('group-ttl'\)\.value\), Number\(\$\('group-limit'\)\.value\)\)/)
+  assert.match(app, /createTreeInvite\(mode, Number\(\$\('group-ttl'\)\.value\), Number\(\$\('group-limit'\)\.value\), \$\('group-name'\)\.value\)/)
   assert.match(app, /createTreeInvite\(mode, Number\(\$\('tree-ttl'\)\.value\)\)/)
   for (const v of ['5', '10', '25', '50', '0']) assert.match(html, new RegExp(`<option value="${v}"`))
   for (const ms of ['86400000', '604800000', '2592000000']) assert.match(html, new RegExp(`id="group-ttl"[\\s\\S]*?value="${ms}"`))

@@ -169,3 +169,18 @@ test('group link: a record signed by a plain member is ignored by every device',
   assert.equal(X.opened().length, 0)
   assert.ok(!O.view().nodes.some((n) => n.ipk === X.ipk))
 })
+
+test('group link name: signed into the link, replicated to joiners, and "No limit" rooms hold 64', { timeout: 300000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Named', max: 0 })
+  await until(() => O.last('invite-created'), 20000)
+  assert.equal(O.last('room-opened').max, 64, 'No limit is stored as 64')
+  const g = await O.invite({ group: 5, label: '  Fam\u202eily\n' })
+  assert.equal(g.label, 'Fam ily', 'the name is cleaned')
+  const A = mk('A')
+  await joinWith(A, g.phrase)
+  await until(() => A.view()?.invites.some((i) => i.id === g.id && i.label === 'Fam ily') || A.view()?.log.some((e) => e.t === 'join' && e.group && e.group.label === 'Fam ily'), 30000, 'joiner sees the name')
+  const node = A.view().nodes.find((n) => n.ipk === A.ipk)
+  assert.equal(node.viaGroupLabel, 'Fam ily')
+})

@@ -382,3 +382,4 @@ html, body {
 /* toasts: a column that never overlaps itself and never grows past the window */
 #toasts { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 2rem); overflow: hidden; pointer-events: none; }
 #toasts > * { margin: 0 !important; flex: 0 0 auto; pointer-events: auto; }
+.tv-glabel { font-weight: 600; color: #e2e8f0; margin-right: 0.2rem; }
