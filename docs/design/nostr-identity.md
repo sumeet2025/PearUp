@@ -154,8 +154,16 @@ When a member has a linked Nostr key and someone opens their profile card, the c
 - Lookups run **only when the user opens a profile card**, never in the background, and only if online lookups are allowed (decision 3). Results are cached on this device for about a day, with a "last checked" time and a Refresh button.
 - Relays and any indexer see my IP address and which npub I looked up. One card can mean several requests (profile, relay list, oldest event, mute/follower counts). The privacy note on the card says this.
 - **Offline, or online lookups off:** the card shows only what was shared peer to peer in the room (name, about, badges, joined via, devices) plus what is already cached, and says "No online info" for the rest.
-- To ask relays about an account, I first need to know where it writes. The account's own NIP-65 list can be found on relay-list indexers (for example the Coracle indexer, which says it stores relay list events), or I ask a few big public relays. This is part of decision 7.
+- To ask relays about an account, I first need to know where it writes. The account's own NIP-65 list can be found on relay-list indexers (for example the Coracle indexer, which says it stores relay list events), or I ask a few big public relays. The default is a few big public relays (decision 7).
 - **What I found about indexers:** the nostr.band stats API (`api.nostr.band/v0/stats/profile/<pubkey>`) used to return follower and zap counts, but it did not answer from my machine today (TLS connection failed), so I won't rely on it. Some relay software (nostrfy) has a REST endpoint with `first_seen`, but that is per-relay software, not a public service I can count on. No indexer I found gives mute counts or account age as a clean, trusted number. So the default is to ask normal relays, and a third-party indexer is optional.
+
+**Source setting (decided 10 Dec 2026).** Normal relays are used by default, and a setting lets users choose a third-party stats service instead.
+- **Settings → Profile card data source:** "Normal relays (default)" or "Third-party stats service". It is off by default (normal relays).
+- With the third-party option, the user picks from a short list of known services or types their own URL (for example a nostr.band-style stats API, or a self-hosted service). The list only holds services that answered a check when the step is built, because I don't want to ship a dead default.
+- **Privacy note next to the setting:** "This service sees your IP address and which profiles you look up."
+- **Source label on the card:** every figure says where it came from, for example "Followed by about 1,200 · from relays" or "· from <service>". Figures from a third-party service are not signed or checkable by PearUp, so the label makes that visible.
+- If the chosen service doesn't answer or doesn't have a figure, the card falls back to relays, and says so. If relays also have nothing, it shows "No online info".
+- The service is only contacted when a profile card is opened and online lookups are on, same as relays.
 
 ## 6. Verification and badges
 
@@ -225,7 +233,7 @@ Left: Nostr verified. Right: Nostr verified, plus the small check for "verified 
 
 ## 11. Decisions
 
-Decisions 1 to 6 are decided (10 Dec 2026). Only 7 is still open.
+All seven decisions are decided (10 Dec 2026).
 
 1. **Default way to link a key.** *Decided 10 Dec 2026:* build generate/import first (simple, offline), then the remote signer (NIP-46), and show the signer first in the UI. Import is used once to sign the binding and is forgotten afterwards unless I choose to keep it.
 2. **Is showing my npub in a room opt-in?** *Decided 10 Dec 2026:* yes, opt-in per room. Nickname-only stays fully supported. Later the owner can optionally require a linked key to join.
@@ -233,11 +241,11 @@ Decisions 1 to 6 are decided (10 Dec 2026). Only 7 is still open.
 4. **What the badge means.** *Decided 10 Dec 2026:* a small purple star with an "N" inside next to the name, meaning "Nostr verified" (the npub signed the device binding). It replaces the key icon. A verified NIP-05 address is shown as text next to the name. In-person verification (safety number / QR) adds a small extra mark, a tiny check on the badge. Tooltip: "Nostr verified: this person controls this Nostr key. It doesn't prove who they are in real life."
 5. **Message signing and DM encryption.** *Decided 10 Dec 2026:* sign all chat with the device key (not the Nostr key), and seal DMs to the recipient's device keys. NIP-44 only if I later want relay-delivered DMs. **This includes group rooms:** every room message is signed by the sender's device key and checked by every member, so relaying members can't alter or forge it. Room messages are readable by all room members (each connection is encrypted). Private messages are additionally sealed to the recipient. Signed messages are no longer deniable, which I accept.
 6. **Points and bans follow the npub?** *Decided 10 Dec 2026:* yes for score and bans when a binding exists, but with a "new key has low trust" rule so a fresh key is not a free reset. The exact rule is set when I build the points PR.
-7. **Still open: where do the Nostr account facts on the profile card come from, normal relays or a third-party indexer?** *My recommendation: ask a few normal public relays (plus a relay-list indexer only to find the account's relays), with no third-party stats service. It keeps one less party that sees who I look up, and the nostr.band stats API did not answer today. If an indexer later turns out reliable, it can be added as an optional source.*
+7. **Where do the Nostr account facts on the profile card come from?** *Decided 10 Dec 2026:* use normal relays by default, and add a setting so users can optionally choose a third-party stats service (a short list of known services or their own URL). The setting is off by default, has a privacy note that the service sees which profiles you look up, and each figure on the card says where it came from.
 
 ## 12. Checklist (small PRs, each shippable alone)
 
-Nothing below is built yet. I'll tick these as I go. Decisions 1 to 6 are settled; only decision 7 (profile card data source) is still open.
+Nothing below is built yet. I'll tick these as I go. All decisions are settled.
 
 - [ ] **0. Spike: libraries on Bare and Electron.** Confirm `nostr-tools` (or noble directly) loads and signs/verifies in the Bare worker and Electron main, check the random source, and check relay WebSocket options. Notes only, no UI.
 - [ ] **1. Sign chat messages with the device key.** `ipk` and `sig` on chat messages, check on receive, an "unsigned" note for old clients, tests for a forged and an edited message through a relaying member. Valuable on its own with no Nostr at all.
@@ -247,6 +255,7 @@ Nothing below is built yet. I'll tick these as I go. Decisions 1 to 6 are settle
 - [ ] **5. Profiles over the room.** Share and verify kind 0 profiles peer to peer, size caps, sanitising, shown in the profile card.
 - [ ] **6. NIP-05 and optional relay lookups.** Settings toggle (off by default), cached results, NIP-05 address shown as text next to the name.
 - [ ] **6b. Nostr account info on the profile card.** For members with a linked key, when someone opens their card: "seen on Nostr since about <month year>", relays (NIP-65), bot flag (NIP-24, labelled "says it's a bot"), "muted by at least N" (public kind 10000), "followed by about N" (kind 3), "followed by people you follow", optional public reports (NIP-56), and "Open in Nostr app" (`nostr:<npub>`, NIP-21) with a web fallback (njump.me). Only looked up when the card is opened and online lookups are on, cached about a day, privacy note. Offline shows only peer-to-peer data. Tooltip on each number explains what it means.
+- [ ] **6c. Optional third-party stats service.** Settings choice "Normal relays (default)" or "Third-party stats service", with a short list of known services and a custom URL. Off by default. Privacy note next to the setting, a source label on each figure ("from relays" / "from <service>"), and a fallback to relays when the service doesn't answer. Only after 6b.
 - [ ] **7. Verify in person.** Safety number and QR, "verified by you" stored locally, small check mark on the badge for "verified by you in person", red warning for a lookalike of someone verified.
 - [ ] **8. Remote signer (NIP-46).** `bunker://` and `nostrconnect://` link or QR, approve a binding without PearUp ever holding the nsec.
 - [ ] **9. Sealed direct messages.** Seal to the recipient's bound device keys, a DM view, honest wording about forward secrecy.
