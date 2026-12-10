@@ -193,7 +193,7 @@ function renderInspector (R, v, idx, ui) {
   box.appendChild(head)
 
   const parent = n.parent ? (idx.byId.get(n.parent) || (n.ipk === v.me && v.invitedBy ? { ipk: v.invitedBy.ipk, nick: v.invitedBy.nick } : null)) : null
-  const inv = n.parent === null ? 'Created the room' : (parent ? `${n.viaGroup ? 'Joined through a group link from' : 'Invited by'} ${parent.nick || parent.ipk.slice(0, 8)}` : (n.ipk === v.me && v.invitedBy ? `Invited by ${v.invitedBy.nick || v.invitedBy.ipk.slice(0, 8)}` : 'Invited by someone outside your branch'))
+  const inv = n.parent === null ? 'Created the room' : (parent ? `${n.viaGroup ? `Joined through ${n.viaGroupLabel ? `group link '${n.viaGroupLabel}'` : 'a group link'} from` : 'Invited by'} ${parent.nick || parent.ipk.slice(0, 8)}` : (n.ipk === v.me && v.invitedBy ? `Invited by ${v.invitedBy.nick || v.invitedBy.ipk.slice(0, 8)}` : 'Invited by someone outside your branch'))
   const size = peersIn(idx, n.ipk)
   box.appendChild(el('div', 'tv-isub', `${inv} · ${size} ${size === 1 ? 'person' : 'people'} in branch`))
 
@@ -323,6 +323,7 @@ function groupRow (R, v, inv) {
   const top = el('div', 'tv-irow')
   const label = el('span', 'tv-itext')
   label.appendChild(el('span', 'tv-tag', 'Group link'))
+  if (inv.label) label.appendChild(el('span', 'tv-glabel', `'${inv.label}' `))
   label.appendChild(document.createTextNode(`${inv.limit > 0 ? `up to ${inv.limit} people` : 'no limit'} · until ${until}${state}`))
   top.appendChild(label)
   const acts = el('span', 'tv-iacts')
@@ -363,6 +364,11 @@ function renderRulesPane (v) {
   }
 }
 
+// "a group link", or "group link 'Family'" when it has a name
+function gname (g) {
+  return g && g.label ? `group link '${g.label}'` : 'a group link'
+}
+
 /* -------------------------------------------------------------------- log */
 function renderLogPane (v) {
   const words = { genesis: 'created the room', invite: 'made an invite', cancel: 'cancelled an invite', join: 'joined', adopt: 'moved over from the old room', role: 'changed a role', rights: 'changed invite rights', prune: 'removed', unprune: 'undid a removal', report: 'reported', dismiss: 'dismissed a report', reopen: 'reopened a report', override: 'undid an automatic action', policy: 'changed the room settings' }
@@ -370,8 +376,8 @@ function renderLogPane (v) {
   lu.innerHTML = ''
   for (const e of v.log.slice(-60).reverse()) {
     let t = e.t === 'adopt' ? `${treeNick(v, e.target)} ${words.adopt}` : `${treeNick(v, e.by)} ${words[e.t] || e.t}${e.target && e.t !== 'adopt' ? ' ' + treeNick(v, e.target) : ''}`
-    if (e.t === 'invite' && e.group) t = `${treeNick(v, e.by)} made a group link (${e.group.limit > 0 ? 'up to ' + e.group.limit + ' people' : 'no limit'})`
-    if (e.t === 'join' && e.group) t = `${treeNick(v, e.by)} joined with ${treeNick(v, e.group.by)}'s group link`
+    if (e.t === 'invite' && e.group) t = `${treeNick(v, e.by)} made ${gname(e.group)} (${e.group.limit > 0 ? 'up to ' + e.group.limit + ' people' : 'no limit'})`
+    if (e.t === 'join' && e.group) t = `${treeNick(v, e.by)} joined via ${e.group.label ? gname(e.group) : treeNick(v, e.group.by) + "'s group link"}`
     lu.appendChild(el('li', '', `${new Date(e.ts).toLocaleString()} · ${t}`))
   }
   for (const a of v.auto) lu.appendChild(el('li', 'text-amber-300/80', `automatic: ${treeNick(v, a.target)} ${a.kind === 'remove' ? 'removed' : a.kind === 'invite' ? 'lost invite rights' : 'can no longer report'}`))

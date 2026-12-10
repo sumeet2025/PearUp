@@ -232,7 +232,7 @@ function renderSaved () {
     const sub = document.createElement('div')
     sub.className = 'sub'
     sub.textContent = (live ? 'connected' : 'last used ' + fmtAgo(rec.lastUsed)) +
-      (rec.max ? ` · up to ${rec.max}` : '') + (rec.kind === 'tree' ? ' · personal invites' : rec.kind === 'short' ? ' · short code' : rec.mode === 'high' ? ' · 12 words' : '')
+      (rec.max && rec.max < ROOM_HARD_MAX ? ` · up to ${rec.max}` : '') + (rec.kind === 'tree' ? ' · personal invites' : rec.kind === 'short' ? ' · short code' : rec.mode === 'high' ? ' · 12 words' : '')
     left.appendChild(nm)
     left.appendChild(sub)
     li.appendChild(left)
@@ -316,7 +316,7 @@ function updateHeader () {
   $('me-nick').textContent = '@' + (S.nick || '')
   const n = R.peerCount + 1
   $('conn-text').textContent = R.joined
-    ? `online · ${R.peerCount} peer${R.peerCount === 1 ? '' : 's'}${R.max ? ` · ${n}/${R.max}` : ''}` +
+    ? `online · ${R.peerCount} peer${R.peerCount === 1 ? '' : 's'}${R.max && R.max < ROOM_HARD_MAX ? ` · ${n}/${R.max}` : ''}` +
       (R.offlineCount ? ` · ${R.offlineCount} reconnecting…` : '')
     : R.connecting ? 'connecting…' : 'offline'
   const waiting = R.joined && R.offlineCount > 0 && R.peerCount === 0
@@ -676,7 +676,9 @@ function showInviteChooser (R) {
   setInviteType(staff && S.inviteType === 'group' ? 'group' : 'personal')
   for (const id of ['tree-invite-6', 'tree-invite-12', 'group-invite-6', 'group-invite-12']) $(id).disabled = blocked
   $('tree-ttl').value = '86400000' // back to 1 day each time
+  $('group-name').value = ''
   syncInviteTtl()
+  groupRoomHint()
   $('inv-choose-note').textContent = blocked ? '' : !v ? '' : v.invitesLeft < 0 ? '' : `You have ${v.invitesLeft} personal invite${v.invitesLeft === 1 ? '' : 's'} left.`
   $('invite-modal').classList.remove('hidden')
 }
@@ -699,7 +701,7 @@ function syncInviteTtl () {
 function makeInviteFromDialog (group, mode) {
   $('invite-sub').textContent = 'Creating the invite…'
   for (const id of ['tree-invite-6', 'tree-invite-12', 'group-invite-6', 'group-invite-12']) $(id).disabled = true
-  if (group) createTreeInvite(mode, Number($('group-ttl').value), Number($('group-limit').value))
+  if (group) createTreeInvite(mode, Number($('group-ttl').value), Number($('group-limit').value), $('group-name').value)
   else createTreeInvite(mode, Number($('tree-ttl').value))
 }
 
@@ -718,7 +720,7 @@ async function openInvite (shown) {
     if (!R.invite) return
     S.modalInvite = { phrase: R.invite, link: 'pearup://join/' + R.invite.split(' ').join('-') }
   }
-  $('invite-title').textContent = (inv && inv.group ? 'Group link for ' : 'Invite to ') + roomTitle(R)
+  $('invite-title').textContent = (inv && inv.group ? (inv.label ? `Group link '${inv.label}' for ` : 'Group link for ') : 'Invite to ') + roomTitle(R)
   $('invite-choose').classList.add('hidden')
   $('invite-result').classList.remove('hidden')
   $('invite-another').classList.toggle('hidden', R.kind !== 'tree' || !!(R.tree && !R.tree.canInvite))
@@ -739,7 +741,7 @@ async function openInvite (shown) {
     $('invite-sub').textContent = `${words.length} words · ${words.length === 12 ? 128 : 66} bits of randomness` +
       (R.kind === 'tree' && inv
         ? (inv.group
-            ? ` · Group link · ${inv.limit > 0 ? `up to ${inv.limit} people` : 'any number of people'} · until ${new Date(inv.exp).toLocaleString()}`
+            ? ` · Group link${inv.label ? ` '${inv.label}'` : ''} · ${inv.limit > 0 ? `up to ${inv.limit} people` : 'any number of people'} · until ${new Date(inv.exp).toLocaleString()}`
             : ` · personal invite, works once, valid until ${new Date(inv.exp).toLocaleString()}`)
         : '')
     grid.className = 'invite-grid mb-3' + (words.length === 12 ? ' words12' : '')
@@ -948,8 +950,24 @@ function upgradeRoom () {
 }
 
 // group: a use limit (0 = no limit) makes it a group link (owner and admins only)
-function createTreeInvite (mode, ttl, group) {
-  send({ cmd: 'invite-create', mode, ...(ttl ? { ttl } : {}), ...(group != null ? { group } : {}) })
+function createTreeInvite (mode, ttl, group, label) {
+  const name = group != null && label ? String(label).trim() : ''
+  send({ cmd: 'invite-create', mode, ...(ttl ? { ttl } : {}), ...(group != null ? { group } : {}), ...(name ? { label: name } : {}) })
+}
+
+// The room's member limit is enforced by the members when someone connects, so it
+// always wins over a group link's use limit. Say so when a link allows more.
+const ROOM_HARD_MAX = 64 // "No limit" rooms: the most a room can hold
+function groupRoomHint () {
+  const R = activeRoom()
+  const hint = $('group-room-hint')
+  if (!R || !R.max || R.max >= ROOM_HARD_MAX) { hint.classList.add('hidden'); return }
+  const lim = Number($('group-limit').value)
+  const members = (R.peerCount || 0) + 1
+  const left = Math.max(0, R.max - members)
+  if (lim !== 0 && lim <= left) { hint.classList.add('hidden'); return }
+  hint.textContent = `This room allows up to ${R.max} members (${left} ${left === 1 ? 'spot' : 'spots'} left). The room limit always wins: once the room is full, more people with this link are turned away.`
+  hint.classList.remove('hidden')
 }
 
 function savePolicy () {
@@ -2081,7 +2099,8 @@ function init () {
   $('room-chip').onclick = () => { const R = activeRoom(); if (R && R.kind === 'tree') switchTab('tree') }
   $('btn-invite').onclick = () => openInvite()
   $('inv-type-personal').onclick = () => setInviteType('personal')
-  $('inv-type-group').onclick = () => setInviteType('group')
+  $('inv-type-group').onclick = () => { setInviteType('group'); groupRoomHint() }
+  $('group-limit').onchange = () => groupRoomHint()
   $('tree-ttl').onchange = syncInviteTtl
   $('tree-invite-6').onclick = () => makeInviteFromDialog(false, 'standard')
   $('tree-invite-12').onclick = () => makeInviteFromDialog(false, 'high')
