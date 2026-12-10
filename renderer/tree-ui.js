@@ -193,7 +193,7 @@ function renderInspector (R, v, idx, ui) {
   box.appendChild(head)
 
   const parent = n.parent ? (idx.byId.get(n.parent) || (n.ipk === v.me && v.invitedBy ? { ipk: v.invitedBy.ipk, nick: v.invitedBy.nick } : null)) : null
-  const inv = n.parent === null ? 'Created the room' : (parent ? `Invited by ${parent.nick || parent.ipk.slice(0, 8)}` : (n.ipk === v.me && v.invitedBy ? `Invited by ${v.invitedBy.nick || v.invitedBy.ipk.slice(0, 8)}` : 'Invited by someone outside your branch'))
+  const inv = n.parent === null ? 'Created the room' : (parent ? `${n.viaGroup ? 'Joined through a group link from' : 'Invited by'} ${parent.nick || parent.ipk.slice(0, 8)}` : (n.ipk === v.me && v.invitedBy ? `Invited by ${v.invitedBy.nick || v.invitedBy.ipk.slice(0, 8)}` : 'Invited by someone outside your branch'))
   const size = peersIn(idx, n.ipk)
   box.appendChild(el('div', 'tv-isub', `${inv} · ${size} ${size === 1 ? 'person' : 'people'} in branch`))
 
@@ -282,12 +282,15 @@ function renderInspector (R, v, idx, ui) {
 function renderInvitesPane (R, v, ui) {
   const ul = $('tree-my-invites')
   ul.innerHTML = ''
-  const mine = v.invites.filter((i) => i.by === v.me).slice().reverse()
+  const staff = v.myRole === 'owner' || v.myRole === 'admin'
+  // my own invites, plus every group link when I am the owner or an admin (any of us can revoke them)
+  const mine = v.invites.filter((i) => i.by === v.me || (staff && i.group)).slice().reverse()
   const open = mine.filter((i) => i.status === 'open')
   const closed = mine.filter((i) => i.status !== 'open')
   const rows = ui.showUsed ? mine : open
-  if (!rows.length) ul.appendChild(el('li', 'tv-empty', open.length ? '' : 'No open invites. Use ＋ New Invite.'))
+  if (!rows.length) ul.appendChild(el('li', 'tv-empty', open.length ? '' : 'No open invites. Use Invite at the top to make one.'))
   for (const inv of rows) {
+    if (inv.group) { ul.appendChild(groupRow(R, v, inv)); continue }
     const li = el('li', 'tv-invite' + (inv.status === 'open' ? '' : ' closed'))
     const words = inv.mode === 'high' ? 12 : 6
     const text = inv.status === 'open'
@@ -297,7 +300,7 @@ function renderInvitesPane (R, v, ui) {
     if (inv.status === 'open') {
       const msgs = R.inviteMsgs || {}
       const acts = el('span', 'tv-iacts')
-      if (msgs[inv.id]) acts.appendChild(actBtn('Show', 'Show the words and QR code again', () => { R.lastInvite = msgs[inv.id]; openInvite() }))
+      if (msgs[inv.id]) acts.appendChild(actBtn('Show', 'Show the words and QR code again', () => { openInvite(msgs[inv.id]) }))
       acts.appendChild(actBtn('Cancel', 'Cancel this invite', () => { if (confirm('Cancel this invite? The words will stop working.')) send({ cmd: 'invite-cancel', id: inv.id }) }, true))
       li.appendChild(acts)
     }
@@ -305,9 +308,43 @@ function renderInvitesPane (R, v, ui) {
   }
   const t = $('tv-show-used')
   t.classList.toggle('hidden', closed.length === 0)
-  const used = closed.filter((i) => i.status === 'used').length
+  const used = closed.filter((i) => i.status === 'used' || i.status === 'full').length
   t.textContent = ui.showUsed ? 'Hide used' : (used === closed.length ? `Show used (${used})` : `Show used & closed (${closed.length})`)
   return open.length
+}
+
+// A group link: how many people used it so far, who they are, and a revoke button.
+function groupRow (R, v, inv) {
+  const li = el('li', 'tv-invite group' + (inv.status === 'open' ? '' : ' closed'))
+  const n = inv.uses.length
+  const limit = inv.limit > 0 ? `${n} / ${inv.limit}` : `${n}`
+  const until = new Date(inv.exp).toLocaleString()
+  const state = { open: '', full: ' · full', expired: ' · expired', cancelled: ' · revoked' }[inv.status] || ''
+  const top = el('div', 'tv-irow')
+  const label = el('span', 'tv-itext')
+  label.appendChild(el('span', 'tv-tag', 'Group link'))
+  label.appendChild(document.createTextNode(`${inv.limit > 0 ? `up to ${inv.limit} people` : 'no limit'} · until ${until}${state}`))
+  top.appendChild(label)
+  const acts = el('span', 'tv-iacts')
+  const msgs = R.inviteMsgs || {}
+  if (inv.status === 'open' && msgs[inv.id]) acts.appendChild(actBtn('Show', 'Show the words and QR code again', () => { openInvite(msgs[inv.id]) }))
+  if (inv.canRevoke && inv.status !== 'cancelled' && inv.status !== 'expired') {
+    acts.appendChild(actBtn('Revoke', 'Stop this link. People who already joined stay.', () => {
+      if (confirm('Revoke this group link? The words stop working for new people. Anyone who already joined stays in the room.')) send({ cmd: 'invite-cancel', id: inv.id })
+    }, true))
+  }
+  top.appendChild(acts)
+  li.appendChild(top)
+  const made = inv.by === v.me ? '' : `made by ${treeNick(v, inv.by)} · `
+  li.appendChild(el('div', 'tv-uses', `${made}${limit} ${n === 1 ? 'use' : 'uses'}${n ? ': ' + inv.uses.map((k) => treeNick(v, k)).join(', ') : ''}`))
+  if (inv.limit > 0) {
+    const bar = el('div', 'tv-meter')
+    const fill = document.createElement('i')
+    fill.style.width = Math.min(100, Math.round((n / inv.limit) * 100)) + '%'
+    bar.appendChild(fill)
+    li.appendChild(bar)
+  }
+  return li
 }
 
 /* ------------------------------------------------------------------ rules */
@@ -332,7 +369,9 @@ function renderLogPane (v) {
   const lu = $('tree-log')
   lu.innerHTML = ''
   for (const e of v.log.slice(-60).reverse()) {
-    const t = e.t === 'adopt' ? `${treeNick(v, e.target)} ${words.adopt}` : `${treeNick(v, e.by)} ${words[e.t] || e.t}${e.target && e.t !== 'adopt' ? ' ' + treeNick(v, e.target) : ''}`
+    let t = e.t === 'adopt' ? `${treeNick(v, e.target)} ${words.adopt}` : `${treeNick(v, e.by)} ${words[e.t] || e.t}${e.target && e.t !== 'adopt' ? ' ' + treeNick(v, e.target) : ''}`
+    if (e.t === 'invite' && e.group) t = `${treeNick(v, e.by)} made a group link (${e.group.limit > 0 ? 'up to ' + e.group.limit + ' people' : 'no limit'})`
+    if (e.t === 'join' && e.group) t = `${treeNick(v, e.by)} joined with ${treeNick(v, e.group.by)}'s group link`
     lu.appendChild(el('li', '', `${new Date(e.ts).toLocaleString()} · ${t}`))
   }
   for (const a of v.auto) lu.appendChild(el('li', 'text-amber-300/80', `automatic: ${treeNick(v, a.target)} ${a.kind === 'remove' ? 'removed' : a.kind === 'invite' ? 'lost invite rights' : 'can no longer report'}`))
@@ -353,8 +392,6 @@ function renderTree () {
   $('tree-me').textContent = `You are ${roleText}. ` +
     (v.canInvite ? (v.invitesLeft < 0 ? 'You can invite people.' : `You have ${v.invitesLeft} invite${v.invitesLeft === 1 ? '' : 's'} left.`) : "You can't invite people right now.") +
     (v.canReport ? '' : " You can't report spam right now.")
-  $('tv-new-btn').disabled = !v.canInvite
-  if (!v.canInvite) $('tv-new-menu').classList.add('hidden')
 
   // sub-tabs: Rules for the owner (read-only for admins), Reports only when there are some
   const openInvites = renderInvitesPane(R, v, ui)
@@ -400,14 +437,5 @@ function initTreeUi () {
   }
   $('tv-show-used').onclick = () => { const R = activeRoom(); if (!R) return; const ui = treeUiState(R); ui.showUsed = !ui.showUsed; renderTree() }
 
-  const menu = $('tv-new-menu')
-  const ttl = $('tree-ttl')
-  const sync = () => { $('tree-invite-6').disabled = Number(ttl.value) > 7 * 86400e3 }
-  ttl.onchange = sync
-  $('tv-new-btn').onclick = (e) => { e.stopPropagation(); sync(); menu.classList.toggle('hidden') }
-  const make = (mode) => { menu.classList.add('hidden'); createTreeInvite(mode, Number(ttl.value)) }
-  $('tree-invite-6').onclick = () => make('standard')
-  $('tree-invite-12').onclick = () => make('high')
-  document.addEventListener('click', (e) => { if (!menu.contains(e.target) && e.target !== $('tv-new-btn')) menu.classList.add('hidden') })
   $('pol-save').onclick = savePolicy
 }

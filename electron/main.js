@@ -399,8 +399,10 @@ ipcMain.handle('rooms', async (_e, op, arg) => {
 
 // Invite QR codes (pearup://join/<words>). The QR is exactly as secret as the words.
 ipcMain.handle('invite-qr', async (_e, link) => {
-  if (typeof link !== 'string' || !/^pearup:\/\/join\/[a-z-]{3,200}$/.test(link)) return null
-  return QRCode.toDataURL(link, { margin: 2, width: 320, errorCorrectionLevel: 'M', color: { dark: '#0b0e14', light: '#ffffff' } })
+  // the words, plus the signed ticket of a personal invite or group link (?t=...)
+  if (typeof link !== 'string' || !/^pearup:\/\/join\/[a-z-]{3,200}(\?t=[A-Za-z0-9_-]{20,2000})?$/.test(link)) return null
+  // a ticket makes the code dense, so draw it with more pixels per square
+  return QRCode.toDataURL(link, { margin: 2, width: link.includes('?t=') ? 720 : 320, errorCorrectionLevel: 'M', color: { dark: '#0b0e14', light: '#ffffff' } })
 })
 
 // ------------------------------------------------------------------ window
