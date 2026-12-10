@@ -1,0 +1,207 @@
+# Nostr identity: accounts, signed messages, profiles and verification badges
+
+Status: **draft, design only.** No feature code in this PR. I want to agree on the plan and the open decisions below first, then build it in small PRs (the checklist at the end).
+
+## What I want
+
+- People can have an account in PearUp that is tied to their Nostr key (their `npub`).
+- Messages are signed with that identity, so nobody can forge or alter them, and direct messages are end-to-end encrypted.
+- I can open another member's profile and see whether they are really who they say, or someone pretending to be them.
+- Someone who has verified their Nostr key gets a badge, something like a checkmark.
+
+I'll be plain about one thing early: a badge can prove "this person controls this Nostr key". It can never prove "this is the real Sumeet from real life". The design tries to make that difference obvious in the UI so nobody is misled.
+
+## 1. Where PearUp is today
+
+I read `lib/identity.mjs`, `lib/identity-store.mjs`, `lib/protocol.mjs`, `lib/room.mjs`, `lib/tree.mjs` and the renderer before writing this.
+
+**What is already protected**
+- Every connection between two devices is a Hyperswarm/Noise connection. It is encrypted and authenticated between those two devices (that is the "E2E" we have today), and on top of that both ends prove they know the room secret (`lib/auth.mjs`).
+- Each app profile has one long-lived **device key** (Ed25519, `lib/identity.mjs`, stored by `lib/identity-store.mjs`, encrypted with the OS keychain in the Electron app). It signs the handshake of every connection, every record in the invite tree log, bans and room key changes. Blocks and bans are tied to it.
+- The tree log is signed, so "who invited whom", removals and reports cannot be faked. Spam reports are sealed to the judges with keys derived from the device keys (`crypto_box_seal`).
+
+**What is missing**
+1. **Chat messages are not signed.** A chat message is `{ from, nick, text, ts }` where `from` is a random member id that changes every session (`selfId` in `lib/room.mjs`) and `nick` is whatever the sender typed. Messages are passed on hop by hop through other members (`gossip`). So a member who relays a message could change it, or invent a message "from" someone else, and nobody could prove otherwise. Only the signed roster line (`signPresence`) links a member id to a device key, and chat doesn't use it.
+2. **No stable person across devices.** Device key = one install. A person with a laptop and an iPad is two unrelated identities. Reinstalling creates a new one.
+3. **Nothing stops display-name spoofing.** Nicknames are free text and not unique. Two members can both be called "Sumeet", and nothing warns you.
+4. **No profile.** Only a nickname. No picture, no about text, no way to see how someone joined beyond the invite tree.
+5. **Direct, private messages don't exist yet.** If I add them, `sendTo` falls back to flooding when there is no direct connection, so a middle member could read them. Noise only protects each hop, not the whole path.
+
+So the work is mostly **authenticity** (who really said this) and **identity** (who is this person), with a smaller piece about confidentiality of private messages.
+
+## 2. Accounts
+
+A PearUp "account" stays local: there is no server and no sign-up. It is the app profile on this device, which already has a device key and a nickname. "Creating an account" means **linking a Nostr key to that profile**. Nickname-only use keeps working exactly as today.
+
+### Ways to get a Nostr key into PearUp
+
+| Option | How it works | Risk |
+|---|---|---|
+| **A. Generate a new key in PearUp** | PearUp makes a fresh Nostr key, shows the backup (nsec or 12 words), stores it encrypted with the OS keychain. | Good for people with no Nostr account. If they lose the backup and the device, the identity is gone. |
+| **B. Import an existing `nsec`** | Paste the secret key. | The secret that controls their whole Nostr life now sits in one more app. Highest risk if I store it. Mitigation below: use it once to sign the binding, then discard it unless the user asks to keep it. |
+| **C. Remote signer (NIP-46, "Nostr Connect" / bunker)** | PearUp shows a `nostrconnect://` QR/link or takes a `bunker://` link. The key stays in the user's signer (for example Amber on Android, nsec.app, or a bunker they run). PearUp only asks it to sign specific events. | The `nsec` never touches PearUp. Needs a relay for the signer conversation and the signer app to be online. |
+| **D. Paste only an `npub`** | Shows the npub as a claim. | **Gives no proof at all** and must never earn a badge. Useful only to look up a profile. |
+
+NIP-07 (the `window.nostr` browser extension API) does not apply: PearUp is an Electron app with no browser extensions. NIP-55 (Android signer intents) only helps if there is an Android app later.
+
+### What I recommend as the default
+
+- The screen offers **C first** ("Use my Nostr signer"), then **A** ("Create a new Nostr key"), then B tucked under "Advanced".
+- The important trick that makes this cheap: **the Nostr key is used rarely.** Day to day, messages are signed by the device key (section 4). The Nostr key signs only a small binding statement when a device is linked, and the profile (kind 0) when it changes. So with C the user taps "approve" in their signer once per device, and with B PearUp can sign the binding and then **forget the nsec** by default.
+- Build order (see checklist): A and B first, because they work offline with no relays and are easiest to test. C comes right after.
+
+### Key storage on the device
+
+- The Nostr secret, if it is kept at all, lives in the Electron **main** process only, encrypted with the OS keychain through the same `safeStorage` codec already used for the device key (`electron/safe-storage-codec.js`). It is **never sent to the Bare worker**, same as the device key file today. The worker only ever receives finished, signed events.
+- Export for backup uses NIP-49 (`ncryptsec`, password-encrypted) or the nsec shown once on screen.
+- The npub, a label and "last used" are plain data and fine to keep in saved rooms.
+
+## 3. Binding a device key to an npub
+
+Goal: other members can check that **this device key is authorised by this npub**, and that the device agrees.
+
+**The binding** is two signatures, made once per device:
+
+1. **Nostr event** signed by the npub (BIP-340 Schnorr, standard Nostr). Kind `30078` (NIP-78 "application-specific data", replaceable by a `d` tag):
+   - `d` tag: `pearup:device:<device public key hex>`
+   - content: `{ "v": 1, "app": "pearup", "ipk": "<device key>", "label": "MacBook", "exp": <unix time> }`
+   - optional NIP-40 `expiration` tag.
+2. **Device counter-signature**: the device key signs `"pearup/v4/bind" | event id`. This proves the device accepted it, so nobody can attach somebody else's device key to their npub.
+
+Both are checked by everyone with no network: Schnorr check for the event, Ed25519 check for the device.
+
+**Multiple devices.** Each device gets its own binding event (a different `d` tag). The profile shows "3 devices". In the invite tree, members are still device keys, so a small lookup maps device key to npub to merge them in the UI.
+
+**Revocation.** The npub publishes a newer event with the same `d` tag and `{ "revoked": true }`. Members keep the newest event per (npub, device) and drop the old one. It is passed around inside rooms like everything else, and optionally published to relays. Bindings also expire (say after a year) and are renewed automatically, which limits the damage of a revocation that nobody saw. A device that is lost with no access to the Nostr key can't be revoked by itself. That is the honest trade-off of a key you can't rotate.
+
+**Nostr has no key rotation yet.** If the nsec leaks, the person has to start over with a new npub. With a remote signer or an offline backup this is less likely, which is another reason for the default in section 2.
+
+## 4. Signing messages
+
+**Sign chat and actions with the device key, bound to the npub.** Not with the Nostr key.
+
+- A chat message becomes `{ from, nick, text, ts, uid, ipk, sig }`, where `sig = Ed25519(device key, "pearup/v4/chat" | room | uid | ts | text)`. About 100 extra bytes. Signing costs microseconds and needs no prompts and no network.
+- A receiver checks the signature, then looks up `ipk` in the binding table (section 3) to get the npub. A relaying member can no longer change the text or invent messages. If it doesn't check out, the message is dropped or shown as "can't verify".
+- Old clients (0.4.0 and earlier) drop unknown fields in `validateEnvelope`, so they simply show unsigned messages. New clients mark unsigned messages with a small "unsigned" note, so mixed rooms still work.
+- The tree log records and the sealed reports are already signed by device keys. Nothing changes there.
+- **Why not sign every message with the Nostr key?** It would need the nsec or a signer round trip for every message, and Schnorr/secp256k1 is slower than Ed25519 in the Bare/mobile target. The binding already gives the same guarantee: the npub authorised this device.
+
+**One honest cost:** signed messages can be proven to a third party ("he really said this"). Today's chat has no signatures and is deniable. I think authenticity matters more for a room app, and the tree log is already non-deniable, but it is a real change, so it is in the decisions below.
+
+### Where extra end-to-end encryption actually helps
+
+- **Group chat in a room:** everyone in the room already holds the room key and can read everything. Nostr keys do not change that. The new value is authenticity, not secrecy.
+- **Private messages (not in the room feed):** here there is real value. A DM that is passed on through other members, or stored and delivered later, should be sealed so only the recipient can read it.
+  - **Recommended for v1:** seal to the recipient's **device keys** with `crypto_box_seal` (via the Ed25519 to X25519 conversion we already use for sealed reports). One copy per bound device of the recipient. No new crypto, works in Bare, no nsec needed.
+  - **NIP-44** (secp256k1 ECDH + ChaCha20 + HMAC, with NIP-17 style wrapping) is the right tool only if I later want DMs that other Nostr apps can read, or delivery through Nostr relays when the other person is offline. That needs the Nostr key (or signer) for every message, so it is a later, optional step.
+  - Neither of these gives forward secrecy on its own (a stolen device key can open old stored DMs). Noise gives forward secrecy only for the live connection. I would say that plainly in the UI rather than promise more.
+
+## 5. Profiles
+
+A profile view opens from a member in the room, the tree, or a chat message. It shows:
+
+- Display name and picture (see below), about text
+- Short npub (for example `npub19dfd7w…uskuccks` as a visible fingerprint, with copy) and a small colour/emoji fingerprint made from the key
+- NIP-05 name if there is one, and whether it checked out
+- Joined via: who invited them (from the tree, only as far as the viewer's branch rules allow)
+- Their devices (count, labels), online or not
+- Badge level and why ("Key linked", "Domain verified", "You verified this person"), see section 6
+- Buttons: Verify in person, Block, Report
+
+**Where the data comes from, in this order:**
+1. **Peer to peer in the room (works with no internet).** Members share their own Nostr **kind 0** profile event, signed by the npub, in a new `id/profile` message. Everyone checks the signature and keeps the newest `created_at`. Capped to about 4 KB, text only, fields sanitised the same way as nicknames.
+2. **Cached on this device** from earlier rooms.
+3. **Nostr relays, optional.** If the user turns on "look up profiles online", PearUp can fetch a kind 0 for an npub it already knows. This is off by default, because contacting relays tells them your IP and which npubs you are interested in. The relay list is editable. Offline-only mode is fully supported.
+
+**Pictures.** No automatic fetching of picture URLs from other people's profiles (that leaks your IP to whoever hosts the image, and is a tracking trick). In the first version a profile shows initials / a generated avatar, plus the URL as text. Real pictures come later through the small-file transfer planned in the UI redesign (#8, step 6), sent peer to peer and size-limited.
+
+## 6. Verification and badges
+
+I don't want one checkmark that means different things. Proposed levels, shown differently:
+
+| Level | Shown as | What it proves | What it doesn't |
+|---|---|---|---|
+| 0. No Nostr key | grey name, no icon | nothing, same as today | |
+| 1. **Key linked** | small key icon + short npub | The device is authorised by that npub, and this is the same key as last time. Good for "same person as yesterday". | Anyone can make a key, so this alone says nothing about who they are. |
+| 2. **Domain verified (NIP-05)** | green ✓ with the name, for example `ada@example.com` | The npub is listed on that domain's `/.well-known/nostr.json`, and the name matches. Needs one HTTPS fetch, cached. | The person controls that domain's name entry, not that they are a given real-world person. |
+| 3. **Verified by you** | green ✓✓ / shield, "Verified by you" | You compared safety numbers or scanned their QR in person, or confirmed on a call. Stored only on your device. | Applies only for you. Others don't see it. |
+| (later) **Vouched** | "Vouched by 3 members you trust" | Members you verified signed "I vouch for this npub" messages in the room. | Trust is only as good as those members. |
+
+The plain checkmark on the first version of the idea is deliberately reserved for levels 2 and 3. A bare "key linked" icon is not a checkmark, because impostors get it for free.
+
+**Impersonation defences**
+- **Same-name warning.** If two members in a room show the same display name with different keys, both get a warning and a different colour. A member whose name matches someone you verified, but with a different key, gets a red "not the person you verified".
+- **Name or key change alerts.** If a known npub changes its display name, or a known device key shows up under a different npub, say so in the room.
+- **Always show the fingerprint.** The short npub and a colour/emoji fingerprint sit next to the name in the profile, so a lookalike is visible.
+- **Safety number and QR.** The same idea as Signal: derive a number from both npubs (sorted, hashed, shown as 12 groups of 5 digits and as a QR). Two people compare in person or on a call, or scan each other. A match sets "verified by you" (level 3).
+- **Honesty line in the UI.** Next to every badge, one tap shows exactly what it does and doesn't prove: it proves control of a key, not a real-world identity.
+
+## 7. How this fits the invite tree, reports and points
+
+- **Invite tree.** Tree members stay identified by device key, so nothing in the signed log breaks. Bindings come as separate signed messages first. When the points system needs them, a compact `bind` record (npub, event id) can be added to the tree log so everyone computes the same thing from the same log.
+- **Second device without a new invite.** The tree already has an `adopt` record kind. A second device with a valid binding to an npub that is already in the room, approved by an existing device of that npub, could be adopted without using a new invite. Details in its own step.
+- **Reports and bans.** Today a ban is against a device key, so a new install escapes it. If a banned device was bound to an npub, members can refuse any new device bound to the **same npub**. But an npub is free to create, so this only stops the lazy case. I don't want to oversell it as ban-evasion protection. The invite tree (a new person still needs an inviter who is accountable for them) stays the real defence.
+- **Points system (PPG-8, not built yet).** Scores should belong to the person, so reinstalling or adding a device doesn't reset or split them: score follows the npub when a binding exists, otherwise the device key. To keep a fresh key from being a free reset, a new unbound key starts at the same 100 but with the lowest trust (cannot judge reports) until it has some history. That needs a decision when the points PR is built, so this PR only reserves the idea.
+- **Spam reports stay sealed.** Reporter identity must still be hidden. Profiles and badges must never reveal who reported whom. Sealed reports keep using device keys; the badge system never touches them.
+- **Privacy of the npub itself.** A Nostr key is public and can be linked across rooms and to the person's Nostr posts. So showing the npub in a room is **opt-in per room**, with a clear note: "Everyone in this room can see this key and can link it to your Nostr profile."
+
+## 8. Libraries and Bare / iPad
+
+- **`nostr-tools`** (MIT) covers what is needed: `pure` (keys, event signing and checking), `nip19` (npub/nsec), `nip05`, `nip44`, `nip46`, `nip49`. It is built on `@noble/curves`, `@noble/hashes` and `@scure/base`, which are small pure-JS libraries with no native code. PearUp already depends on `@scure/bip39`, which is from the same family, so this adds little new.
+- **To verify in a spike before committing to it:**
+  - noble needs a random source. Browsers and Electron have `crypto.getRandomValues`. Bare may not, so wire it to `sodium.randombytes_buf` explicitly (or keep all signing in Electron main and only verification in the worker).
+  - Relay/WebSocket access from Bare. `nostr-tools` uses WebSocket. In Electron this can live in the main process. For iPad on Bare, I need to check a WebSocket module exists. If it doesn't, relay features are skipped there: all the core features (binding, signing, P2P profiles, safety numbers) work without relays.
+  - Verification is pure CPU and only needs `schnorr.verify` and `ed25519.verify`, so it is easy to run everywhere.
+- Device-key signing and sealing keep using `sodium-universal`, as now.
+- No new native modules, and no server of any kind.
+
+## 9. Wire changes (so nothing surprising later)
+
+- New channel `id` in `lib/protocol.mjs` with whitelisted types: `bind` (Nostr event + device counter-signature), `profile` (kind 0 event), `revoke`, and later `vouch`. All go through `validateEnvelope` with strict field checks and size caps, like everything else.
+- `chat/msg` gets optional `ipk` and `sig` fields.
+- Saved rooms keep a small table of seen bindings and cached profiles. Nothing secret goes in there.
+- Old clients ignore the new fields and message types.
+
+## 10. Threats I'm designing against
+
+| Threat | Defence |
+|---|---|
+| A relaying member edits or forges a chat message | device-key signature per message (step 1) |
+| Someone copies my name | same-name warning, fingerprint, safety number |
+| Someone claims my npub without having it | binding needs a Schnorr signature from that npub |
+| Someone attaches my device key to their npub | binding needs the device's counter-signature |
+| Replayed old binding after revocation | newest event per (npub, device) wins, plus expiry |
+| Leaked device key | revoke from the npub, short expiry |
+| Leaked nsec | not recoverable (Nostr limit); reduced by signer/discard-after-use default |
+| A profile picture URL tracks viewers | no automatic fetching |
+| Relay lookups reveal who I'm curious about | off by default, offline mode works fully |
+| Badge read as "real person verified" | levels, explanations, and honest wording |
+
+## 11. Open decisions for me
+
+1. **Default way to link a key.** Remote signer (NIP-46) first, with generate-new and import-then-discard as the other options. *My recommendation: build generate/import first (simple, offline), then the signer, and show the signer first in the UI.*
+2. **Is showing my npub in a room opt-in?** *My recommendation: yes, opt-in per room, nickname-only stays fully supported. Later the owner can optionally require a linked key to join.*
+3. **Relays and online lookups.** *My recommendation: off by default. One setting turns on profile and NIP-05 lookups, with 2 or 3 default relays I can edit. Everything core works with no internet.*
+4. **What the badge means.** *My recommendation: key icon for a linked key, green ✓ only for NIP-05 verified or verified by me in person, with a tap-to-explain line that it proves a key, not a real person.*
+5. **Message signing and DM encryption.** *My recommendation: sign all chat with the device key (not the Nostr key), accept that it makes chat non-deniable, and seal DMs to the recipient's device keys. NIP-44 only if I later want relay-delivered DMs.*
+6. **Points and bans follow the npub?** *My recommendation: yes for score and bans when a binding exists, but with a "new key has low trust" rule so a fresh key is not a free reset. Decide for real when I build the points PR.*
+
+## 12. Checklist (small PRs, each shippable alone)
+
+Nothing below is built yet. I'll tick these as I go, and not start step 1 until I've seen this plan.
+
+- [ ] **0. Spike: libraries on Bare and Electron.** Confirm `nostr-tools` (or noble directly) loads and signs/verifies in the Bare worker and Electron main, check the random source, and check relay WebSocket options. Notes only, no UI.
+- [ ] **1. Sign chat messages with the device key.** `ipk` and `sig` on chat messages, check on receive, an "unsigned" note for old clients, tests for a forged and an edited message through a relaying member. Valuable on its own with no Nostr at all.
+- [ ] **2. Member profile card (no Nostr yet).** Name, short device fingerprint, how they joined, online, devices, plus the same-name warning.
+- [ ] **3. Nostr key module.** Generate, import (nsec/NIP-49), npub display, backup screen. Secret only in Electron main with the keychain codec, never in the worker. Unit tests with fixed vectors.
+- [ ] **4. Binding.** Create, verify, expire and revoke the two-signature binding, `id/bind` messages, a per-room "show my Nostr identity" switch, key icon. Tests for forged, replayed, revoked and expired bindings.
+- [ ] **5. Profiles over the room.** Share and verify kind 0 profiles peer to peer, size caps, sanitising, shown in the profile card.
+- [ ] **6. NIP-05 and optional relay lookups.** Settings toggle (off by default), cached results, green ✓ for NIP-05.
+- [ ] **7. Verify in person.** Safety number and QR, "verified by you" stored locally, red warning for a lookalike of someone verified.
+- [ ] **8. Remote signer (NIP-46).** `bunker://` and `nostrconnect://` link or QR, approve a binding without PearUp ever holding the nsec.
+- [ ] **9. Sealed direct messages.** Seal to the recipient's bound device keys, a DM view, honest wording about forward secrecy.
+- [ ] **10. Add a second device.** Use the existing `adopt` record so a device bound to an npub already in the room joins without a new invite.
+- [ ] **11. Vouches.** Signed "I vouch for this npub" messages and a count shown to people who trust the voucher.
+- [ ] **12. Tree, bans and points integration.** `bind` record in the tree log, scores and bans follow the npub, after the points PR (PPG-8) lands.
+
+Each step gets tests and a README/CHANGELOG note, and I'll test screens on two machines before asking for review. Nothing here changes `main` until I say so.
