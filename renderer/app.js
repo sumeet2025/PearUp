@@ -117,7 +117,7 @@ function ensureRoom (id) {
     R = {
       id, name: '', max: null, owner: false, kind: 'invite', mode: 'standard', invite: '',
       selfId: null, joined: false, connecting: false, peerCount: 0, offlineCount: 0, unread: 0,
-      ownerKey: '', iAmOwner: false, bans: [], tree: null, treeData: null, lastInvite: null,
+      ownerKey: '', iAmOwner: false, bans: [], tree: null, treeData: null,
       peers: [], chat: [], blocked: [], call: [], game: null, chess: null
     }
     S.rooms.set(id, R)
@@ -311,6 +311,8 @@ function updateHeader () {
   const R = activeRoom()
   if (!R) return
   $('room-chip').textContent = '🔑 ' + roomTitle(R)
+  $('room-chip').title = R.kind === 'tree' ? 'Open the invite tree' : ''
+  $('room-chip').classList.toggle('pointer-events-none', R.kind !== 'tree')
   $('me-nick').textContent = '@' + (S.nick || '')
   const n = R.peerCount + 1
   $('conn-text').textContent = R.joined
@@ -513,9 +515,7 @@ function onRoomEvent (R, msg) {
       if (isActive) sysLine('🔑 The room key changed. Removed members can no longer reach the room.')
       break
     case 'invite-created':
-      if (!msg.group) R.lastInvite = msg // the room name and Invite button only ever reuse a personal invite
       ;(R.inviteMsgs || (R.inviteMsgs = {}))[msg.id] = msg
-      R._creatingInvite = 0
       if (isActive) { openInvite(msg); renderTree() }
       break
     case 'join-error':
@@ -659,35 +659,69 @@ function treeInviteIsOpen (R, inv) {
   return !!(inv.exp && inv.exp > Date.now())
 }
 
-// `shown`: an invite message to show (a new one, or Show on a row). Without it,
-// the room name and Invite button show the last open personal invite or make one.
+// The one place to invite people: the Invite button in the header.
+//  - invite-tree room, no argument: a dialog to pick a personal invite or (owner and
+//    admins) a group link. Making one shows its words, QR code and link.
+//  - `shown` (an invite message: a new one, or Show on a row of the Invites tab): its words.
+//  - other rooms: the room's own words.
+function showInviteChooser (R) {
+  const v = R.tree
+  const staff = !!v && (v.myRole === 'owner' || v.myRole === 'admin')
+  const blocked = !!v && !v.canInvite
+  $('invite-title').textContent = 'Invite to ' + roomTitle(R)
+  $('invite-sub').textContent = blocked ? "You can't create invites in this room right now." : 'What kind of invite?'
+  $('invite-result').classList.add('hidden')
+  $('invite-choose').classList.remove('hidden')
+  $('inv-type-group').classList.toggle('hidden', !staff) // group links: owner and admins only
+  setInviteType(staff && S.inviteType === 'group' ? 'group' : 'personal')
+  for (const id of ['tree-invite-6', 'tree-invite-12', 'group-invite-6', 'group-invite-12']) $(id).disabled = blocked
+  $('tree-ttl').value = '86400000' // back to 1 day each time
+  syncInviteTtl()
+  $('inv-choose-note').textContent = blocked ? '' : !v ? '' : v.invitesLeft < 0 ? '' : `You have ${v.invitesLeft} personal invite${v.invitesLeft === 1 ? '' : 's'} left.`
+  $('invite-modal').classList.remove('hidden')
+}
+
+function setInviteType (type) {
+  S.inviteType = type
+  $('inv-type-personal').classList.toggle('inv-type-on', type === 'personal')
+  $('inv-type-group').classList.toggle('inv-type-on', type === 'group')
+  $('inv-personal').classList.toggle('hidden', type !== 'personal')
+  $('inv-group').classList.toggle('hidden', type !== 'group')
+}
+
+// 6 words can't last longer than 7 days
+function syncInviteTtl () {
+  const R = activeRoom()
+  const blocked = !!(R && R.tree && !R.tree.canInvite)
+  $('tree-invite-6').disabled = blocked || Number($('tree-ttl').value) > 7 * 86400e3
+}
+
+function makeInviteFromDialog (group, mode) {
+  $('invite-sub').textContent = 'Creating the invite…'
+  for (const id of ['tree-invite-6', 'tree-invite-12', 'group-invite-6', 'group-invite-12']) $(id).disabled = true
+  if (group) createTreeInvite(mode, Number($('group-ttl').value), Number($('group-limit').value))
+  else createTreeInvite(mode, Number($('tree-ttl').value))
+}
+
 async function openInvite (shown) {
   const R = activeRoom()
   if (!R) return
   if (shown && !shown.phrase) shown = null // a click event
   let inv = null
   if (R.kind === 'tree') {
-    // never hand out a used, expired, or leftover shared-words link
-    inv = shown && treeInviteIsOpen(R, shown) ? shown : (!shown && treeInviteIsOpen(R, R.lastInvite) ? R.lastInvite : null)
-    if (inv) {
-      S.modalInvite = { phrase: inv.phrase, link: inv.link }
-    } else if (shown) {
-      return toast('That invite is not open any more.')
-    } else if (R.tree && !R.tree.canInvite) {
-      switchTab('tree')
-      return toast("You can't create invites in this room right now.")
-    } else {
-      if (R._creatingInvite && Date.now() - R._creatingInvite < 8000) return
-      R._creatingInvite = Date.now()
-      toast('Creating a personal invite…')
-      createTreeInvite('standard')
-      return
-    }
+    if (!shown) return showInviteChooser(R)
+    // never hand out a used, expired, full or revoked link
+    if (!treeInviteIsOpen(R, shown)) return toast('That invite is not open any more.')
+    inv = shown
+    S.modalInvite = { phrase: inv.phrase, link: inv.link }
   } else {
     if (!R.invite) return
     S.modalInvite = { phrase: R.invite, link: 'pearup://join/' + R.invite.split(' ').join('-') }
   }
   $('invite-title').textContent = (inv && inv.group ? 'Group link for ' : 'Invite to ') + roomTitle(R)
+  $('invite-choose').classList.add('hidden')
+  $('invite-result').classList.remove('hidden')
+  $('invite-another').classList.toggle('hidden', R.kind !== 'tree' || !!(R.tree && !R.tree.canInvite))
   const grid = $('invite-words')
   grid.innerHTML = ''
   if (R.kind === 'short') {
@@ -1403,6 +1437,7 @@ function onGameState (state) {
     S.myAnswerQ = -1
     S.myPick = -1
     switchTab('game')
+    switchGameTab('quiz')
     sysLine('⚡ Blitz Quiz started')
   }
   if (state && state.phase === 'aborted' && prevId === state.id) {
@@ -1455,7 +1490,6 @@ function armCountdown (endsAt, totalMs) {
 function renderGame () {
   const panel = $('quiz-panel')
   const g = S.game
-  $('btn-game').disabled = !S.joined || !!(g && ['waiting', 'question', 'reveal'].includes(g.phase))
 
   if (!g) {
     panel.innerHTML = ''
@@ -1468,7 +1502,7 @@ function renderGame () {
     `
     const btn = document.createElement('button')
     btn.className = 'px-6 py-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-semibold transition disabled:opacity-40'
-    btn.textContent = 'Start a game'
+    btn.textContent = 'Start Blitz Quiz'
     btn.disabled = !S.joined
     btn.onclick = () => send({ cmd: 'game-start' })
     wrap.appendChild(btn)
@@ -1804,7 +1838,7 @@ function renderChess () {
       sel.className = 'px-3 py-2 rounded-lg bg-slate-800 border border-slate-700'
       for (const p of others) sel.appendChild(Object.assign(document.createElement('option'), { value: p.id, textContent: p.nick }))
       row.appendChild(sel)
-      const btn = chessButton('Challenge', () => send({ cmd: 'chess-invite', to: sel.value }))
+      const btn = chessButton('Play chess', () => send({ cmd: 'chess-invite', to: sel.value }))
       btn.disabled = !!pending
       row.appendChild(btn)
       wrap.appendChild(row)
@@ -2043,8 +2077,17 @@ function init () {
   $('btn-back-room').onclick = () => { if (S.active) activateRoom(S.active) }
   $('btn-leave').onclick = () => { if (S.active) leaveRoomNow(S.active) }
 
-  $('room-chip').onclick = openInvite
-  $('btn-invite').onclick = openInvite
+  // the room name opens the invite tree (the full Room details view comes with the redesign); it never makes invites
+  $('room-chip').onclick = () => { const R = activeRoom(); if (R && R.kind === 'tree') switchTab('tree') }
+  $('btn-invite').onclick = () => openInvite()
+  $('inv-type-personal').onclick = () => setInviteType('personal')
+  $('inv-type-group').onclick = () => setInviteType('group')
+  $('tree-ttl').onchange = syncInviteTtl
+  $('tree-invite-6').onclick = () => makeInviteFromDialog(false, 'standard')
+  $('tree-invite-12').onclick = () => makeInviteFromDialog(false, 'high')
+  $('group-invite-6').onclick = () => makeInviteFromDialog(true, 'standard')
+  $('group-invite-12').onclick = () => makeInviteFromDialog(true, 'high')
+  $('invite-another').onclick = () => { const R = activeRoom(); if (R) showInviteChooser(R) }
   $('invite-close').onclick = closeInvite
   $('invite-modal').addEventListener('click', (e) => { if (e.target === $('invite-modal')) closeInvite() })
   $('invite-copy-words').onclick = () => { if (S.modalInvite) copyText(S.modalInvite.phrase, 'Invite words copied.') }
@@ -2079,8 +2122,6 @@ function init () {
   $('btn-mute').onclick = toggleMute
   $('btn-cam').onclick = toggleCam
 
-  $('btn-game').onclick = () => send({ cmd: 'game-start' })
-  $('btn-chess').onclick = () => { switchTab('game'); switchGameTab('chess') }
   $('gtab-chess').onclick = () => switchGameTab('chess')
   $('gtab-quiz').onclick = () => switchGameTab('quiz')
   renderChess()

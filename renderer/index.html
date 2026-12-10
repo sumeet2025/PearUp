@@ -98,14 +98,14 @@
     <header class="flex items-center gap-3 px-4 py-3 border-b border-slate-800 shrink-0">
       <div class="logo-bubble logo-bubble-sm">🍐</div>
       <span class="font-bold text-lg">PearUp</span>
-      <button id="room-chip" title="Show the invite (words and QR code)"
+      <button id="room-chip" title="Open the invite tree"
         class="ml-2 px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-sm font-mono hover:border-emerald-400 transition"></button>
       <span id="conn-status" class="text-sm text-slate-400 flex items-center gap-2">
         <span id="conn-dot" class="status-dot"></span><span id="conn-text">connecting…</span>
       </span>
       <div class="flex-1"></div>
       <span id="me-nick" class="text-sm text-slate-400"></span>
-      <button type="button" id="btn-invite" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 text-sm transition" title="Show the invite words and QR code">Invite</button>
+      <button type="button" id="btn-invite" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 text-sm transition" title="Invite people: a personal invite, or a group link">Invite</button>
       <button type="button" id="btn-about" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-emerald-400 text-sm transition" data-open-about title="About PearUp">About</button>
       <button id="btn-leave" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 hover:border-rose-400 hover:text-rose-300 text-sm transition">Leave room</button>
     </header>
@@ -138,12 +138,6 @@
           <button id="btn-video" class="side-btn">📹&nbsp; Video call</button>
           <button id="btn-audio" class="side-btn">🎙️&nbsp; Audio call</button>
           <button id="btn-hangup" class="side-btn side-btn-danger hidden">📞&nbsp; Hang up</button>
-        </div>
-
-        <div class="px-4 pt-5 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Games</div>
-        <div class="px-3 space-y-2 pb-4">
-          <button id="btn-chess" class="side-btn">♟️&nbsp; Play chess</button>
-          <button id="btn-game" class="side-btn">⚡&nbsp; Start Blitz Quiz</button>
         </div>
 
         <div class="mt-auto px-4 py-3 text-xs text-slate-600">P2P over Hyperswarm · E2E encrypted<span class="instance-label hidden"></span></div>
@@ -187,49 +181,6 @@
               <button type="button" class="tv-st hidden" data-sub="reports" id="tv-st-reports">Reports</button>
               <button type="button" class="tv-st hidden" data-sub="rules" id="tv-st-rules">Rules ⚙</button>
               <button type="button" class="tv-st" data-sub="log">Log</button>
-            </div>
-            <div class="tv-new">
-              <button type="button" id="tv-new-btn" class="ctl-btn">＋ New Invite ▾</button>
-              <div id="tv-new-menu" class="tv-menu hidden">
-                <label class="text-xs text-slate-400">Valid for
-                  <select id="tree-ttl" class="pol-in">
-                    <option value="3600000">1 hour</option>
-                    <option value="86400000" selected>1 day</option>
-                    <option value="604800000">7 days</option>
-                    <option value="2592000000">30 days (12 words)</option>
-                    <option value="31536000000">1 year (12 words)</option>
-                  </select>
-                </label>
-                <div class="flex gap-2 mt-2">
-                  <button type="button" id="tree-invite-6" class="ctl-btn flex-1">6 words</button>
-                  <button type="button" id="tree-invite-12" class="ctl-btn flex-1">12 words</button>
-                </div>
-                <!-- group link: owner and admins only -->
-                <div id="tv-group-box" class="tv-group hidden">
-                  <div class="tv-group-h">Group link <span class="text-slate-500">· owner and admins</span></div>
-                  <div class="text-xs text-slate-500 mb-1">Many people can join with the same words. Each goes under you.</div>
-                  <label class="text-xs text-slate-400">Up to
-                    <select id="group-limit" class="pol-in">
-                      <option value="5">5 people</option>
-                      <option value="10" selected>10 people</option>
-                      <option value="25">25 people</option>
-                      <option value="50">50 people</option>
-                      <option value="0">No limit</option>
-                    </select>
-                  </label>
-                  <label class="text-xs text-slate-400 block mt-1">Valid for
-                    <select id="group-ttl" class="pol-in">
-                      <option value="86400000">1 day</option>
-                      <option value="604800000" selected>7 days</option>
-                      <option value="2592000000">30 days</option>
-                    </select>
-                  </label>
-                  <div class="flex gap-2 mt-2">
-                    <button type="button" id="group-invite-6" class="ctl-btn flex-1">6 words</button>
-                    <button type="button" id="group-invite-12" class="ctl-btn flex-1">12 words</button>
-                  </div>
-                </div>
-              </div>
             </div>
           </div>
           <div id="tree-me" class="tv-status"></div>
@@ -288,17 +239,69 @@
         </div>
         <button type="button" id="invite-close" class="px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 hover:border-rose-400 text-sm" aria-label="Close">✕</button>
       </div>
+      <!-- step 1 (invite-tree rooms): what kind of invite -->
+      <div id="invite-choose" class="hidden">
+        <div class="inv-types" role="tablist">
+          <button type="button" id="inv-type-personal" class="inv-type inv-type-on" role="tab">Personal invite<small>one person, works once</small></button>
+          <button type="button" id="inv-type-group" class="inv-type hidden" role="tab">Group link<small>many people · owner and admins</small></button>
+        </div>
+        <div id="inv-personal" class="inv-form">
+          <label class="text-xs text-slate-400">Valid for
+            <select id="tree-ttl" class="pol-in">
+              <option value="3600000">1 hour</option>
+              <option value="86400000" selected>1 day</option>
+              <option value="604800000">7 days</option>
+              <option value="2592000000">30 days (12 words)</option>
+              <option value="31536000000">1 year (12 words)</option>
+            </select>
+          </label>
+          <div class="flex gap-2 mt-3">
+            <button type="button" id="tree-invite-6" class="ctl-btn flex-1">6 words</button>
+            <button type="button" id="tree-invite-12" class="ctl-btn flex-1">12 words</button>
+          </div>
+        </div>
+        <div id="inv-group" class="inv-form hidden">
+          <p class="text-xs text-slate-500 mb-2">Many people can join with the same words. Each one goes under you in the tree, and you can revoke the link any time in the Invites tab.</p>
+          <div class="flex gap-3">
+            <label class="text-xs text-slate-400 flex-1">Up to
+              <select id="group-limit" class="pol-in">
+                <option value="5">5 people</option>
+                <option value="10" selected>10 people</option>
+                <option value="25">25 people</option>
+                <option value="50">50 people</option>
+                <option value="0">No limit</option>
+              </select>
+            </label>
+            <label class="text-xs text-slate-400 flex-1">Valid for
+              <select id="group-ttl" class="pol-in">
+                <option value="86400000">1 day</option>
+                <option value="604800000" selected>7 days</option>
+                <option value="2592000000">30 days</option>
+              </select>
+            </label>
+          </div>
+          <div class="flex gap-2 mt-3">
+            <button type="button" id="group-invite-6" class="ctl-btn flex-1">6 words</button>
+            <button type="button" id="group-invite-12" class="ctl-btn flex-1">12 words</button>
+          </div>
+        </div>
+        <p id="inv-choose-note" class="text-xs text-slate-500 mt-3"></p>
+      </div>
+      <!-- step 2: the words, QR code and link -->
+      <div id="invite-result">
       <div id="invite-words" class="invite-grid mb-3"></div>
       <div class="flex flex-wrap gap-2 mb-4">
         <button type="button" id="invite-copy-words" class="ctl-btn">Copy words</button>
         <button type="button" id="invite-copy-link" class="ctl-btn">Copy link</button>
         <button type="button" id="invite-save-qr" class="ctl-btn">Save QR as PNG</button>
+        <button type="button" id="invite-another" class="ctl-btn hidden">Make another</button>
       </div>
       <div id="invite-qr-box" class="flex flex-col items-center mb-3">
         <img id="invite-qr" alt="Invite QR code" width="220" height="220" class="rounded-lg bg-white" />
         <div id="invite-link" class="text-xs text-slate-500 font-mono mt-2 break-all text-center"></div>
       </div>
       <p class="text-xs text-amber-300/90">Treat these words and the QR code like a password: anyone who has either one can join this room. Share them only with people you trust.</p>
+      </div>
     </div>
   </div>
 

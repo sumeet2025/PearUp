@@ -288,7 +288,7 @@ function renderInvitesPane (R, v, ui) {
   const open = mine.filter((i) => i.status === 'open')
   const closed = mine.filter((i) => i.status !== 'open')
   const rows = ui.showUsed ? mine : open
-  if (!rows.length) ul.appendChild(el('li', 'tv-empty', open.length ? '' : 'No open invites. Use ＋ New Invite.'))
+  if (!rows.length) ul.appendChild(el('li', 'tv-empty', open.length ? '' : 'No open invites. Use Invite at the top to make one.'))
   for (const inv of rows) {
     if (inv.group) { ul.appendChild(groupRow(R, v, inv)); continue }
     const li = el('li', 'tv-invite' + (inv.status === 'open' ? '' : ' closed'))
@@ -392,9 +392,6 @@ function renderTree () {
   $('tree-me').textContent = `You are ${roleText}. ` +
     (v.canInvite ? (v.invitesLeft < 0 ? 'You can invite people.' : `You have ${v.invitesLeft} invite${v.invitesLeft === 1 ? '' : 's'} left.`) : "You can't invite people right now.") +
     (v.canReport ? '' : " You can't report spam right now.")
-  $('tv-new-btn').disabled = !v.canInvite
-  if (!v.canInvite) $('tv-new-menu').classList.add('hidden')
-  $('tv-group-box').classList.toggle('hidden', !(staff && v.canInvite)) // group links: owner and admins only
 
   // sub-tabs: Rules for the owner (read-only for admins), Reports only when there are some
   const openInvites = renderInvitesPane(R, v, ui)
@@ -440,17 +437,5 @@ function initTreeUi () {
   }
   $('tv-show-used').onclick = () => { const R = activeRoom(); if (!R) return; const ui = treeUiState(R); ui.showUsed = !ui.showUsed; renderTree() }
 
-  const menu = $('tv-new-menu')
-  const ttl = $('tree-ttl')
-  const sync = () => { $('tree-invite-6').disabled = Number(ttl.value) > 7 * 86400e3 }
-  ttl.onchange = sync
-  $('tv-new-btn').onclick = (e) => { e.stopPropagation(); sync(); menu.classList.toggle('hidden') }
-  const make = (mode) => { menu.classList.add('hidden'); createTreeInvite(mode, Number(ttl.value)) }
-  $('tree-invite-6').onclick = () => make('standard')
-  $('tree-invite-12').onclick = () => make('high')
-  const makeGroup = (mode) => { menu.classList.add('hidden'); createTreeInvite(mode, Number($('group-ttl').value), Number($('group-limit').value)) }
-  $('group-invite-6').onclick = () => makeGroup('standard')
-  $('group-invite-12').onclick = () => makeGroup('high')
-  document.addEventListener('click', (e) => { if (!menu.contains(e.target) && e.target !== $('tv-new-btn')) menu.classList.add('hidden') })
   $('pol-save').onclick = savePolicy
 }
