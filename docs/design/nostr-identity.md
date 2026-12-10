@@ -115,6 +115,46 @@ A profile view opens from a member in the room, the tree, or a chat message. It 
 
 **Pictures.** No automatic fetching of picture URLs from other people's profiles (that leaks your IP to whoever hosts the image, and is a tracking trick). In the first version a profile shows initials / a generated avatar, plus the URL as text. Real pictures come later through the small-file transfer planned in the UI redesign (#8, step 6), sent peer to peer and size-limited.
 
+### 5.1 Extra profile info for accounts with a verified Nostr key
+
+When a member has a linked Nostr key and someone opens their profile card, the card also shows basic facts about that Nostr account: how old it is, which relays it uses, whether it is a bot, how many people muted or blocked it, and a link to open it in a Nostr app. Almost all of this lives on Nostr relays, so the card has to say where each fact came from and how far it can be trusted.
+
+**Mock-up of the extra part of the card (made-up data):**
+
+```
+┌──────────────────────────────────────────┐
+│ Ada Lovelace                   🔑  ✓     │
+│ npub1q…7xyz   🟣🟠🟢 (fingerprint)        │
+│                                          │
+│ Seen on Nostr since  about Mar 2021  (i) │
+│ Relays       relay.damus.io (+4)         │
+│ Bot          not marked as a bot         │
+│ Followed by  about 1,200  · 3 you follow │
+│ Muted by     at least 4 (public lists)(i)│
+│ Reported     1 public report             │
+│                                          │
+│ [Open in Nostr app]   [Open on the web]  │
+└──────────────────────────────────────────┘
+```
+
+| Info | Where it comes from | Honest label |
+|---|---|---|
+| **Account age** | A date the account itself wrote is useless: `created_at` is chosen by the author and can be set to any past date, even to 0. So I use the **oldest signed event by that npub that several independent relays hold** (for example the profile itself, the relay list, the follow list). The event can't be altered without breaking its signature, but it can be backdated. Events dated in the future are ignored. If the account has an **OpenTimestamps** proof (NIP-03, kind 1040) that checks out against Bitcoin, that is a real "existed before this date" proof. But NIP-03 is marked "unrecommended" in the NIP list (needs an update against one attack), so I only show it as extra, and only after checking the proof. | "Seen on Nostr since about Mar 2021", with (i): "Based on the oldest signed event found on the relays I checked. A relay may have deleted older events, and the author could have set an older date. It's a rough idea of how old the account looks, not a proof." |
+| **Relays** | **NIP-65** relay list (kind 10002): the relays the account reads from and writes to, with `read`/`write` marks. If there is no kind 10002, fall back to relays listed in old kind 3 lists, and say it is old-style. | "Relays (from their relay list)" |
+| **Bot** | **NIP-24** kind 0 `bot` field, which the account sets about itself. | "Says it's a bot" when true, "not marked as a bot" otherwise. Never "not a bot": a bot can simply leave the field out. Automatic bot detection is out of scope. |
+| **Muted / blocked** | Count the **kind 10000 mute lists** (NIP-51) whose `p` tags contain this pubkey. Only **public** mutes are visible. Since NIP-51 lets people encrypt private list items, and many clients put everything private by default, the real number can be much higher. Each relay only holds part of the network. For merging several relays without counting the same list twice, NIP-45 `COUNT` with the HyperLogLog value is the clean way. `nostr-tools` has `pool.countMany` for followers and can count with HLL. Without HLL, download the events and remove duplicates by id/pubkey. | "Muted by at least N (public lists)", with (i) explaining private mutes and partial relay coverage |
+| **Followed by** | Count kind 3 follow lists that tag this pubkey, same way as mutes. More useful than mutes. | "Followed by about N" |
+| **Followed by people you follow** | Web of trust from my own Nostr follow list (kind 3) and the target's followers. Needs my own npub linked. | "3 people you follow follow this account" |
+| **Reports** | Optional: count **NIP-56** reports (kind 1984) with a `p` tag for this pubkey. Anyone can file one and it is easy to spam, so it is a weak signal. | "N public reports" |
+| **Open in Nostr app** | **NIP-21** link `nostr:<npub>` opened by the operating system with the default Nostr app (on desktop: the registered handler). Fallback when no app handles it: web link `https://njump.me/<npub>`. | Buttons "Open in Nostr app" and "Open on the web" |
+
+**When lookups happen, and privacy**
+- Lookups run **only when the user opens a profile card**, never in the background, and only if online lookups are allowed (decision 3). Results are cached on this device for about a day, with a "last checked" time and a Refresh button.
+- Relays and any indexer see my IP address and which npub I looked up. One card can mean several requests (profile, relay list, oldest event, mute/follower counts). The privacy note on the card says this.
+- **Offline, or online lookups off:** the card shows only what was shared peer to peer in the room (name, about, badges, joined via, devices) plus what is already cached, and says "No online info" for the rest.
+- To ask relays about an account, I first need to know where it writes. The account's own NIP-65 list can be found on relay-list indexers (for example the Coracle indexer, which says it stores relay list events), or I ask a few big public relays. This is part of decision 7.
+- **What I found about indexers:** the nostr.band stats API (`api.nostr.band/v0/stats/profile/<pubkey>`) used to return follower and zap counts, but it did not answer from my machine today (TLS connection failed), so I won't rely on it. Some relay software (nostrfy) has a REST endpoint with `first_seen`, but that is per-relay software, not a public service I can count on. No indexer I found gives mute counts or account age as a clean, trusted number. So the default is to ask normal relays, and a third-party indexer is optional.
+
 ## 6. Verification and badges
 
 I don't want one checkmark that means different things. Proposed levels, shown differently:
@@ -185,6 +225,7 @@ I'm deliberately keeping the green checkmark for levels 2 and 3. A bare "key lin
 4. **What the badge means.** *My recommendation: key icon for a linked key, green ✓ only for NIP-05 verified or verified by me in person, with a tap-to-explain line that it proves a key, not a real person.*
 5. **Message signing and DM encryption.** *My recommendation: sign all chat with the device key (not the Nostr key), accept that it makes chat non-deniable, and seal DMs to the recipient's device keys. NIP-44 only if I later want relay-delivered DMs.*
 6. **Points and bans follow the npub?** *My recommendation: yes for score and bans when a binding exists, but with a "new key has low trust" rule so a fresh key is not a free reset. Decide for real when I build the points PR.*
+7. **Where do the Nostr account facts come from: normal relays or a third-party indexer?** *My recommendation: ask a few normal public relays (plus a relay-list indexer only to find the account's relays), with no third-party stats service. It keeps one less party that sees who I look up, and the nostr.band stats API did not answer today. If an indexer later turns out reliable, it can be added as an optional source.*
 
 ## 12. Checklist (small PRs, each shippable alone)
 
@@ -197,6 +238,7 @@ Nothing below is built yet. I'll tick these as I go, and not start step 1 until 
 - [ ] **4. Binding.** Create, verify, expire and revoke the two-signature binding, `id/bind` messages, a per-room "show my Nostr identity" switch, key icon. Tests for forged, replayed, revoked and expired bindings.
 - [ ] **5. Profiles over the room.** Share and verify kind 0 profiles peer to peer, size caps, sanitising, shown in the profile card.
 - [ ] **6. NIP-05 and optional relay lookups.** Settings toggle (off by default), cached results, green ✓ for NIP-05.
+- [ ] **6b. Nostr account info on the profile card.** For members with a linked key, when someone opens their card: "seen on Nostr since about <month year>", relays (NIP-65), bot flag (NIP-24, labelled "says it's a bot"), "muted by at least N" (public kind 10000), "followed by about N" (kind 3), "followed by people you follow", optional public reports (NIP-56), and "Open in Nostr app" (`nostr:<npub>`, NIP-21) with a web fallback (njump.me). Only looked up when the card is opened and online lookups are on, cached about a day, privacy note. Offline shows only peer-to-peer data. Tooltip on each number explains what it means.
 - [ ] **7. Verify in person.** Safety number and QR, "verified by you" stored locally, red warning for a lookalike of someone verified.
 - [ ] **8. Remote signer (NIP-46).** `bunker://` and `nostrconnect://` link or QR, approve a binding without PearUp ever holding the nsec.
 - [ ] **9. Sealed direct messages.** Seal to the recipient's bound device keys, a DM view, honest wording about forward secrecy.
