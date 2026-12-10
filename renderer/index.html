@@ -177,47 +177,67 @@
           </form>
         </section>
 
-        <!-- invite tree panel: who invited whom, moderation, room settings -->
-        <section id="tree-panel" class="hidden flex-1 min-h-0 overflow-y-auto p-4 space-y-5">
-          <div>
-            <div id="tree-me" class="text-sm text-slate-300 mb-2"></div>
-            <div class="flex flex-wrap items-center gap-2">
-              <button type="button" id="tree-invite-6" class="ctl-btn">＋ Invite (6 words)</button>
-              <button type="button" id="tree-invite-12" class="ctl-btn">＋ Invite (12 words)</button>
-              <label class="text-xs text-slate-400">valid for
-                <select id="tree-ttl" class="ml-1 px-2 py-1 rounded bg-slate-800 border border-slate-700">
-                  <option value="3600000">1 hour</option>
-                  <option value="86400000" selected>1 day</option>
-                  <option value="604800000">7 days</option>
-                  <option value="2592000000">30 days (12 words)</option>
-                  <option value="31536000000">1 year (12 words)</option>
-                </select>
-              </label>
+        <!-- invite tree panel: sub-tabs (Tree / Invites / Reports / Rules / Log) -->
+        <section id="tree-panel" class="hidden flex-1 min-h-0 flex flex-col">
+          <div class="tv-bar">
+            <div class="tv-subtabs" id="tv-subtabs">
+              <button type="button" class="tv-st tv-st-on" data-sub="tree">Tree</button>
+              <button type="button" class="tv-st" data-sub="invites" id="tv-st-invites">Invites</button>
+              <button type="button" class="tv-st hidden" data-sub="reports" id="tv-st-reports">Reports</button>
+              <button type="button" class="tv-st hidden" data-sub="rules" id="tv-st-rules">Rules ⚙</button>
+              <button type="button" class="tv-st" data-sub="log">Log</button>
             </div>
-            <ul id="tree-my-invites" class="mt-2 space-y-1 text-xs"></ul>
-          </div>
-          <div id="tree-mod-box" class="hidden">
-            <h3 class="tree-h">🚩 Spam reports</h3>
-            <ul id="tree-reports" class="space-y-2"></ul>
-          </div>
-          <div>
-            <h3 id="tree-map-h" class="tree-h">🌳 Who invited whom</h3>
-            <ul id="tree-map" class="tree-root"></ul>
-          </div>
-          <div id="tree-policy-box" class="hidden">
-            <h3 class="tree-h">⚙️ Room settings (owner)</h3>
-            <div class="grid grid-cols-2 gap-2 text-xs text-slate-400 max-w-lg">
-              <label>Invites per member (0 = no limit)<input id="pol-quota" type="number" min="0" max="1000" class="pol-in" /></label>
-              <label>Confirmed spammers invited → lose invites (0 = off)<input id="pol-revoke" type="number" min="0" max="100" class="pol-in" /></label>
-              <label>Confirmed spammers invited → removed (0 = off)<input id="pol-remove" type="number" min="0" max="100" class="pol-in" /></label>
-              <label>False reports → can't report (0 = off)<input id="pol-false" type="number" min="0" max="100" class="pol-in" /></label>
+            <div class="tv-new">
+              <button type="button" id="tv-new-btn" class="ctl-btn">＋ New Invite ▾</button>
+              <div id="tv-new-menu" class="tv-menu hidden">
+                <label class="text-xs text-slate-400">Valid for
+                  <select id="tree-ttl" class="pol-in">
+                    <option value="3600000">1 hour</option>
+                    <option value="86400000" selected>1 day</option>
+                    <option value="604800000">7 days</option>
+                    <option value="2592000000">30 days (12 words)</option>
+                    <option value="31536000000">1 year (12 words)</option>
+                  </select>
+                </label>
+                <div class="flex gap-2 mt-2">
+                  <button type="button" id="tree-invite-6" class="ctl-btn flex-1">6 words</button>
+                  <button type="button" id="tree-invite-12" class="ctl-btn flex-1">12 words</button>
+                </div>
+              </div>
             </div>
-            <button type="button" id="pol-save" class="ctl-btn mt-2">Save settings</button>
           </div>
-          <details>
-            <summary class="tree-h cursor-pointer">📜 Log</summary>
-            <ul id="tree-log" class="space-y-1 text-xs text-slate-400 mt-2"></ul>
-          </details>
+          <div id="tree-me" class="tv-status"></div>
+          <div class="tv-body">
+            <div id="tv-pane-tree" class="tv-work">
+              <div class="tv-left">
+                <h3 id="tree-map-h" class="tree-h">🌳 Who invited whom</h3>
+                <ul id="tree-map" class="tree-root"></ul>
+              </div>
+              <aside id="tv-inspector" class="tv-right"></aside>
+            </div>
+            <div id="tv-pane-invites" class="hidden">
+              <ul id="tree-my-invites" class="tv-invites"></ul>
+              <button type="button" id="tv-show-used" class="mini-btn mt-2 hidden"></button>
+            </div>
+            <div id="tv-pane-reports" class="hidden">
+              <ul id="tree-reports" class="space-y-2"></ul>
+            </div>
+            <div id="tv-pane-rules" class="hidden">
+              <div id="tree-policy-box">
+                <p id="pol-note" class="text-xs text-slate-500 mb-2"></p>
+                <div class="grid grid-cols-2 gap-2 items-start text-xs text-slate-400 max-w-lg">
+                  <label>Invites per member (0 = no limit)<input id="pol-quota" type="number" min="0" max="1000" class="pol-in" /></label>
+                  <label>Confirmed spammers invited → lose invites (0 = off)<input id="pol-revoke" type="number" min="0" max="100" class="pol-in" /></label>
+                  <label>Confirmed spammers invited → removed (0 = off)<input id="pol-remove" type="number" min="0" max="100" class="pol-in" /></label>
+                  <label>False reports → can't report (0 = off)<input id="pol-false" type="number" min="0" max="100" class="pol-in" /></label>
+                </div>
+                <button type="button" id="pol-save" class="ctl-btn mt-3">Save settings</button>
+              </div>
+            </div>
+            <div id="tv-pane-log" class="hidden">
+              <ul id="tree-log" class="space-y-1 text-xs text-slate-400"></ul>
+            </div>
+          </div>
         </section>
 
         <!-- game panel -->
@@ -300,6 +320,7 @@
 
   <script src="./vendor/jsQR.js"></script>
   <script src="./scanner.js"></script>
+  <script src="./tree-ui.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
