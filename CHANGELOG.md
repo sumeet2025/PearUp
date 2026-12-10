@@ -2,7 +2,7 @@
 
 ## 0.4.0 — 10 Dec 2026
 
-**Personal invites and an invite tree**, to keep spam out of rooms without a server. Details in the README under *Invite tree rooms*.
+I added **personal invites and an invite tree**, to keep spam out of rooms without a server. Details in the README under *Invite tree rooms*.
 
 - **Joining with words or a link never opens a new room any more.** The words of a personal invite (and a `pearup://` link with its `?t=…` part deleted) derive a lookup point on the network. If nobody answered there, because the invite was already used or expired, or no member was online, joining used to fall through and open a new, empty room named after that lookup point (for example "Room f8cb1e88"). Now joining with words or a link only looks for someone who can let you in, for up to about 15 seconds: a member serving the invite, or a member of an old shared-words room with those words. While it looks, the join screen says *Looking for the room…*. If nobody does, you stay on the join screen and see *This invite was already used, has expired, or isn't valid. Ask for a new one.* The plain words are enough for an open personal invite; the `?t=…` part of the link is not needed. Opening a saved room from your list, creating a room, and opening an invite-tree room after an invite was accepted work as before.
 
