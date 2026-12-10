@@ -49,7 +49,7 @@ async function withHonest (t, name = 'Ada') {
   const testnet = await startTestnet()
   const invite = newInvite()
   const a = makePeer(testnet, name)
-  await a.send({ cmd: 'join', invite, nick: name })
+  await a.send({ cmd: 'join', invite, nick: name, owner: true })
   t.after(async () => { await a.room.destroy(); await testnet.destroy() })
   return { testnet, invite, a }
 }
@@ -60,7 +60,7 @@ test('wrong-secret peer is rejected: never joins the roster or reads chat', { ti
   const a = makePeer(testnet, 'Ada')
   const m = makePeer(testnet, 'Mallory')
   t.after(async () => { await a.room.destroy(); await m.room.destroy(); await testnet.destroy() })
-  await a.send({ cmd: 'join', invite, nick: 'Ada' })
+  await a.send({ cmd: 'join', invite, nick: 'Ada', owner: true })
   // same topic (same invite) but a different room secret
   await m.send({ cmd: 'join', invite, nick: 'Mallory', _secretOverride: 'not the secret' })
   const sec = await a.waitFor((e) => e.ev === 'security' && e.kind === 'wrong-secret', 20000, 'wrong-secret at Ada')

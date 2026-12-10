@@ -35,6 +35,11 @@
           <label class="block text-xs text-slate-400 mb-1" for="create-name">Room name</label>
           <input id="create-name" maxlength="48" placeholder="e.g. Friday chess"
             class="w-full mb-3 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 focus:border-emerald-400 focus:outline-none" />
+          <label class="block text-xs text-slate-400 mb-1" for="create-type">Room type</label>
+          <select id="create-type" class="w-full mb-3 px-2 py-2 rounded-lg bg-slate-800 border border-slate-700">
+            <option value="tree" selected>Personal invites (invite tree, anti-spam)</option>
+            <option value="words">Shared words (classic)</option>
+          </select>
           <div class="flex gap-3 mb-3">
             <div class="flex-1">
               <label class="block text-xs text-slate-400 mb-1" for="create-max">Max members</label>
@@ -55,7 +60,7 @@
             </div>
           </div>
           <button id="btn-create" class="w-full py-2.5 rounded-lg font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-900 transition">Create room</button>
-          <p class="text-xs text-slate-500 mt-2">You'll get a random invite to share. The limit is enforced by the members, since there's no server.</p>
+          <p class="text-xs text-slate-500 mt-2">You'll get a random invite to share. With personal invites, every member gets their own one-time invites and the room keeps track of who invited whom. The limit is enforced by the members, since there's no server.</p>
         </section>
 
         <section class="home-card">
@@ -124,6 +129,7 @@
           <div id="ban-title" class="mb-1">Nobody is banned</div>
           <ul id="ban-list" class="space-y-1"></ul>
           <button id="btn-rotate" class="mini-btn mt-2" title="New room words for everyone who is not banned">🔑 Kick &amp; rotate words</button>
+          <button id="btn-upgrade" class="mini-btn mt-2 hidden" title="Move this room to personal invites (one time)">🌳 Upgrade to personal invites</button>
         </div>
 
         <div class="px-4 pt-5 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Call</div>
@@ -158,6 +164,7 @@
         <nav class="flex items-center gap-1 px-3 pt-2 shrink-0">
           <button id="tab-chat" class="tab-btn tab-active">💬 Chat</button>
           <button id="tab-game" class="tab-btn">🎮 Games <span id="game-dot" class="hidden inline-block w-2 h-2 rounded-full bg-emerald-400 ml-1"></span></button>
+          <button id="tab-tree" class="tab-btn hidden">🌳 Invite tree <span id="tree-dot" class="hidden badge-alert"></span></button>
         </nav>
 
         <!-- chat panel -->
@@ -168,6 +175,49 @@
               class="flex-1 px-4 py-2.5 rounded-lg bg-slate-800 border border-slate-700 focus:border-emerald-400 focus:outline-none" />
             <button type="submit" class="px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-semibold transition">Send</button>
           </form>
+        </section>
+
+        <!-- invite tree panel: who invited whom, moderation, room settings -->
+        <section id="tree-panel" class="hidden flex-1 min-h-0 overflow-y-auto p-4 space-y-5">
+          <div>
+            <div id="tree-me" class="text-sm text-slate-300 mb-2"></div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="tree-invite-6" class="ctl-btn">＋ Invite (6 words)</button>
+              <button type="button" id="tree-invite-12" class="ctl-btn">＋ Invite (12 words)</button>
+              <label class="text-xs text-slate-400">valid for
+                <select id="tree-ttl" class="ml-1 px-2 py-1 rounded bg-slate-800 border border-slate-700">
+                  <option value="3600000">1 hour</option>
+                  <option value="86400000" selected>1 day</option>
+                  <option value="604800000">7 days</option>
+                  <option value="2592000000">30 days (12 words)</option>
+                  <option value="31536000000">1 year (12 words)</option>
+                </select>
+              </label>
+            </div>
+            <ul id="tree-my-invites" class="mt-2 space-y-1 text-xs"></ul>
+          </div>
+          <div id="tree-mod-box" class="hidden">
+            <h3 class="tree-h">🚩 Spam reports</h3>
+            <ul id="tree-reports" class="space-y-2"></ul>
+          </div>
+          <div>
+            <h3 id="tree-map-h" class="tree-h">🌳 Who invited whom</h3>
+            <ul id="tree-map" class="tree-root"></ul>
+          </div>
+          <div id="tree-policy-box" class="hidden">
+            <h3 class="tree-h">⚙️ Room settings (owner)</h3>
+            <div class="grid grid-cols-2 gap-2 text-xs text-slate-400 max-w-lg">
+              <label>Invites per member (0 = no limit)<input id="pol-quota" type="number" min="0" max="1000" class="pol-in" /></label>
+              <label>Confirmed spammers invited → lose invites (0 = off)<input id="pol-revoke" type="number" min="0" max="100" class="pol-in" /></label>
+              <label>Confirmed spammers invited → removed (0 = off)<input id="pol-remove" type="number" min="0" max="100" class="pol-in" /></label>
+              <label>False reports → can't report (0 = off)<input id="pol-false" type="number" min="0" max="100" class="pol-in" /></label>
+            </div>
+            <button type="button" id="pol-save" class="ctl-btn mt-2">Save settings</button>
+          </div>
+          <details>
+            <summary class="tree-h cursor-pointer">📜 Log</summary>
+            <ul id="tree-log" class="space-y-1 text-xs text-slate-400 mt-2"></ul>
+          </details>
         </section>
 
         <!-- game panel -->
