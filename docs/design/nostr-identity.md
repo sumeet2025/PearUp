@@ -86,6 +86,8 @@ Both are checked by everyone with no network: Schnorr check for the event, Ed255
 - The tree log records and the sealed reports are already signed by device keys. Nothing changes there.
 - **Why not sign every message with the Nostr key?** It would need the nsec or a signer round trip for every message, and Schnorr/secp256k1 is slower than Ed25519 in the Bare/mobile target. The binding already gives the same guarantee: the npub authorised this device.
 
+**Group rooms too (yes).** This is the same for group chats. Every room message, from any member, is signed by the sender's device key, which is bound to their npub. Every member checks the signature when the message arrives, whether it came directly from the sender or was passed on by another member. So a relaying member can't change a message or write one in someone else's name, and no server is involved. Chat room messages are readable by all members of the room (each connection is encrypted, and everyone in the room is meant to read the chat), so for group rooms the gain is authenticity. For **private messages** on top of that, the content is also sealed so only the recipient's devices can open it (below).
+
 **One honest cost:** signed messages can be proven to a third party ("he really said this"). Today's chat has no signatures and is deniable. I think authenticity matters more for a room app, and the tree log is already non-deniable, but it is a real change, so it is in the decisions below.
 
 ### Where extra end-to-end encryption actually helps
@@ -105,7 +107,7 @@ A profile view opens from a member in the room, the tree, or a chat message. It 
 - NIP-05 name if there is one, and whether it checked out
 - Joined via: who invited them (from the tree, only as far as the viewer's branch rules allow)
 - Their devices (count, labels), online or not
-- Badge level and why ("Key linked", "Domain verified", "You verified this person"), see section 6
+- Badge and why ("Nostr verified", NIP-05 address, "verified by you in person"), see section 6
 - Buttons: Verify in person, Block, Report
 
 **Where the data comes from, in this order:**
@@ -123,7 +125,7 @@ When a member has a linked Nostr key and someone opens their profile card, the c
 
 ```
 ┌──────────────────────────────────────────┐
-│ Ada Lovelace                   🔑  ✓     │
+│ Ada Lovelace                   ★N        │
 │ npub1q…7xyz   🟣🟠🟢 (fingerprint)        │
 │                                          │
 │ Seen on Nostr since  about Mar 2021  (i) │
@@ -157,17 +159,21 @@ When a member has a linked Nostr key and someone opens their profile card, the c
 
 ## 6. Verification and badges
 
-I don't want one checkmark that means different things. Proposed levels, shown differently:
+**Decided (10 Dec 2026):** the badge is a **small purple star with an "N" inside**, shown next to the name, meaning **"Nostr verified"**. It appears when the npub has cryptographically signed the device binding (section 3). It replaces the key icon from the earlier draft.
 
-| Level | Shown as | What it proves | What it doesn't |
+![Nostr verified badge: purple star with N](nostr-badge.svg) ![Nostr verified, plus verified in person](nostr-badge-in-person.svg)
+
+Left: Nostr verified. Right: Nostr verified, plus the small check for "verified by you in person". Sketch files: [`nostr-badge.svg`](nostr-badge.svg), [`nostr-badge-in-person.svg`](nostr-badge-in-person.svg). At a very small size (about 16 px) the N is hard to read, so I'd draw the inline version at 16 to 20 px with a bolder N and check it on a real screen.
+
+| State | Shown as | What it proves | What it doesn't |
 |---|---|---|---|
-| 0. No Nostr key | grey name, no icon | nothing, same as today | |
-| 1. **Key linked** | small key icon + short npub | The device is authorised by that npub, and this is the same key as last time. Good for "same person as yesterday". | Anyone can make a key, so this alone says nothing about who they are. |
-| 2. **Domain verified (NIP-05)** | green ✓ with the name, for example `ada@example.com` | The npub is listed on that domain's `/.well-known/nostr.json`, and the name matches. Needs one HTTPS fetch, cached. | The person controls that domain's name entry, not that they are a given real-world person. |
-| 3. **Verified by you** | green ✓✓ / shield, "Verified by you" | You compared safety numbers or scanned their QR in person, or confirmed on a call. Stored only on your device. | Applies only for you. Others don't see it. |
-| (later) **Vouched** | "Vouched by 3 members you trust" | Members you verified signed "I vouch for this npub" messages in the room. | Trust is only as good as those members. |
+| No Nostr key | name only, no icon | nothing, same as today | |
+| **Nostr verified** | small purple star with N | The device is authorised by that npub, and this is the same key as last time. | Anyone can make a key, so it says nothing about who the person is in real life. |
+| Domain verified (NIP-05) | the NIP-05 address as text next to the name, for example `ada@example.com` | The npub is listed on that domain's `/.well-known/nostr.json`, and the name matches. Needs one HTTPS fetch, cached. | The person controls that domain's name entry, not that they are a given real-world person. |
+| **Verified by you in person** | a small extra mark on the badge: a tiny green check in a white circle at the bottom right of the star | You compared safety numbers or scanned their QR in person, or confirmed on a call. Stored only on your device. | Applies only for you. Others don't see it. |
+| (later) Vouched | "Vouched by 3 members you trust" | Members you verified signed "I vouch for this npub" messages in the room. | Trust is only as good as those members. |
 
-I'm deliberately keeping the green checkmark for levels 2 and 3. A bare "key linked" icon is not a checkmark, because impostors get it for free.
+**Tooltip on the badge:** "Nostr verified: this person controls this Nostr key. It doesn't prove who they are in real life."
 
 **Impersonation defences**
 - **Same-name warning.** If two members in a room show the same display name with different keys, both get a warning and a different colour. A member whose name matches someone you verified, but with a different key, gets a red "not the person you verified".
@@ -217,29 +223,31 @@ I'm deliberately keeping the green checkmark for levels 2 and 3. A bare "key lin
 | Relay lookups reveal who I'm curious about | off by default, offline mode works fully |
 | Badge read as "real person verified" | levels, explanations, and honest wording |
 
-## 11. Open decisions for me
+## 11. Decisions
 
-1. **Default way to link a key.** Remote signer (NIP-46) first, with generate-new and import-then-discard as the other options. *My recommendation: build generate/import first (simple, offline), then the signer, and show the signer first in the UI.*
-2. **Is showing my npub in a room opt-in?** *My recommendation: yes, opt-in per room, nickname-only stays fully supported. Later the owner can optionally require a linked key to join.*
-3. **Relays and online lookups.** *My recommendation: off by default. One setting turns on profile and NIP-05 lookups, with 2 or 3 default relays I can edit. Everything core works with no internet.*
-4. **What the badge means.** *My recommendation: key icon for a linked key, green ✓ only for NIP-05 verified or verified by me in person, with a tap-to-explain line that it proves a key, not a real person.*
-5. **Message signing and DM encryption.** *My recommendation: sign all chat with the device key (not the Nostr key), accept that it makes chat non-deniable, and seal DMs to the recipient's device keys. NIP-44 only if I later want relay-delivered DMs.*
-6. **Points and bans follow the npub?** *My recommendation: yes for score and bans when a binding exists, but with a "new key has low trust" rule so a fresh key is not a free reset. Decide for real when I build the points PR.*
-7. **Where do the Nostr account facts come from: normal relays or a third-party indexer?** *My recommendation: ask a few normal public relays (plus a relay-list indexer only to find the account's relays), with no third-party stats service. It keeps one less party that sees who I look up, and the nostr.band stats API did not answer today. If an indexer later turns out reliable, it can be added as an optional source.*
+Decisions 1 to 6 are decided (10 Dec 2026). Only 7 is still open.
+
+1. **Default way to link a key.** *Decided 10 Dec 2026:* build generate/import first (simple, offline), then the remote signer (NIP-46), and show the signer first in the UI. Import is used once to sign the binding and is forgotten afterwards unless I choose to keep it.
+2. **Is showing my npub in a room opt-in?** *Decided 10 Dec 2026:* yes, opt-in per room. Nickname-only stays fully supported. Later the owner can optionally require a linked key to join.
+3. **Relays and online lookups.** *Decided 10 Dec 2026:* off by default. One setting turns on profile and NIP-05 lookups, with 2 or 3 default relays I can edit. Everything core works with no internet.
+4. **What the badge means.** *Decided 10 Dec 2026:* a small purple star with an "N" inside next to the name, meaning "Nostr verified" (the npub signed the device binding). It replaces the key icon. A verified NIP-05 address is shown as text next to the name. In-person verification (safety number / QR) adds a small extra mark, a tiny check on the badge. Tooltip: "Nostr verified: this person controls this Nostr key. It doesn't prove who they are in real life."
+5. **Message signing and DM encryption.** *Decided 10 Dec 2026:* sign all chat with the device key (not the Nostr key), and seal DMs to the recipient's device keys. NIP-44 only if I later want relay-delivered DMs. **This includes group rooms:** every room message is signed by the sender's device key and checked by every member, so relaying members can't alter or forge it. Room messages are readable by all room members (each connection is encrypted). Private messages are additionally sealed to the recipient. Signed messages are no longer deniable, which I accept.
+6. **Points and bans follow the npub?** *Decided 10 Dec 2026:* yes for score and bans when a binding exists, but with a "new key has low trust" rule so a fresh key is not a free reset. The exact rule is set when I build the points PR.
+7. **Still open: where do the Nostr account facts on the profile card come from, normal relays or a third-party indexer?** *My recommendation: ask a few normal public relays (plus a relay-list indexer only to find the account's relays), with no third-party stats service. It keeps one less party that sees who I look up, and the nostr.band stats API did not answer today. If an indexer later turns out reliable, it can be added as an optional source.*
 
 ## 12. Checklist (small PRs, each shippable alone)
 
-Nothing below is built yet. I'll tick these as I go, and not start step 1 until I've seen this plan.
+Nothing below is built yet. I'll tick these as I go. Decisions 1 to 6 are settled; only decision 7 (profile card data source) is still open.
 
 - [ ] **0. Spike: libraries on Bare and Electron.** Confirm `nostr-tools` (or noble directly) loads and signs/verifies in the Bare worker and Electron main, check the random source, and check relay WebSocket options. Notes only, no UI.
 - [ ] **1. Sign chat messages with the device key.** `ipk` and `sig` on chat messages, check on receive, an "unsigned" note for old clients, tests for a forged and an edited message through a relaying member. Valuable on its own with no Nostr at all.
 - [ ] **2. Member profile card (no Nostr yet).** Name, short device fingerprint, how they joined, online, devices, plus the same-name warning.
 - [ ] **3. Nostr key module.** Generate, import (nsec/NIP-49), npub display, backup screen. Secret only in Electron main with the keychain codec, never in the worker. Unit tests with fixed vectors.
-- [ ] **4. Binding.** Create, verify, expire and revoke the two-signature binding, `id/bind` messages, a per-room "show my Nostr identity" switch, key icon. Tests for forged, replayed, revoked and expired bindings.
+- [ ] **4. Binding.** Create, verify, expire and revoke the two-signature binding, `id/bind` messages, a per-room "show my Nostr identity" switch, purple star with N badge. Tests for forged, replayed, revoked and expired bindings.
 - [ ] **5. Profiles over the room.** Share and verify kind 0 profiles peer to peer, size caps, sanitising, shown in the profile card.
-- [ ] **6. NIP-05 and optional relay lookups.** Settings toggle (off by default), cached results, green ✓ for NIP-05.
+- [ ] **6. NIP-05 and optional relay lookups.** Settings toggle (off by default), cached results, NIP-05 address shown as text next to the name.
 - [ ] **6b. Nostr account info on the profile card.** For members with a linked key, when someone opens their card: "seen on Nostr since about <month year>", relays (NIP-65), bot flag (NIP-24, labelled "says it's a bot"), "muted by at least N" (public kind 10000), "followed by about N" (kind 3), "followed by people you follow", optional public reports (NIP-56), and "Open in Nostr app" (`nostr:<npub>`, NIP-21) with a web fallback (njump.me). Only looked up when the card is opened and online lookups are on, cached about a day, privacy note. Offline shows only peer-to-peer data. Tooltip on each number explains what it means.
-- [ ] **7. Verify in person.** Safety number and QR, "verified by you" stored locally, red warning for a lookalike of someone verified.
+- [ ] **7. Verify in person.** Safety number and QR, "verified by you" stored locally, small check mark on the badge for "verified by you in person", red warning for a lookalike of someone verified.
 - [ ] **8. Remote signer (NIP-46).** `bunker://` and `nostrconnect://` link or QR, approve a binding without PearUp ever holding the nsec.
 - [ ] **9. Sealed direct messages.** Seal to the recipient's bound device keys, a DM view, honest wording about forward secrecy.
 - [ ] **10. Add a second device.** Use the existing `adopt` record so a device bound to an npub already in the room joins without a new invite.
