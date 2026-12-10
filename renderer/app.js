@@ -2077,4 +2077,15 @@ function init () {
   wireAbout()
 }
 
+// Several local copies at once: show which one this window is (dev launcher).
+if (window.app.getInstanceLabel) {
+  window.app.getInstanceLabel().then((label) => {
+    if (!label) return
+    for (const el of document.querySelectorAll('.instance-label')) {
+      el.textContent = el.closest('aside') ? ` · Window: ${label}` : `Window: ${label}`
+      el.classList.remove('hidden')
+    }
+  }).catch(() => {})
+}
+
 init()

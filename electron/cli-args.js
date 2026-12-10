@@ -23,7 +23,7 @@ function resolveStoragePath (argv, cwd = process.cwd()) {
 
   const taken = new Set()
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--storage' || argv[i] === '--bootstrap') taken.add(i + 1)
+    if (argv[i] === '--storage' || argv[i] === '--bootstrap' || argv[i] === '--name' || argv[i] === '--window-position') taken.add(i + 1)
   }
   for (let i = 0; i < argv.length; i++) {
     if (taken.has(i)) continue
@@ -35,4 +35,56 @@ function resolveStoragePath (argv, cwd = process.cwd()) {
   return null
 }
 
-module.exports = { flagValue, resolveStoragePath, ALREADY_RUNNING_MESSAGE, IDENTITY_LOAD_FAILED_MESSAGE }
+module.exports = {
+  flagValue,
+  resolveStoragePath,
+  cleanLabel,
+  resolveInstanceLabel,
+  windowTitleFor,
+  parseWindowPosition,
+  ALREADY_RUNNING_MESSAGE,
+  IDENTITY_LOAD_FAILED_MESSAGE
+}
+
+// ---------------------------------------------------------------- instance label
+// A short name for this copy of PearUp, shown in the window title so you can
+// tell several local windows apart. `--name <label>` (what `npm run multi`
+// passes) wins. Without it, a profile under ./.instances/<x> is labelled <x>,
+// so plain `npm start 3` shows "3". The default profile has no label.
+const MAX_LABEL_LENGTH = 32
+
+function cleanLabel (value) {
+  if (typeof value !== 'string') return null
+  // Drop control characters, squeeze spaces, cap the length.
+  const s = value.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim()
+  if (!s) return null
+  return s.length > MAX_LABEL_LENGTH ? s.slice(0, MAX_LABEL_LENGTH) : s
+}
+
+function instancesDirName (storagePath, cwd = process.cwd()) {
+  if (!storagePath) return null
+  const rel = path.relative(path.resolve(cwd, '.instances'), path.resolve(storagePath))
+  if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return null
+  if (rel.split(path.sep).length !== 1) return null
+  return rel
+}
+
+function resolveInstanceLabel (argv, storagePath, cwd = process.cwd()) {
+  const flagged = cleanLabel(flagValue(argv, '--name'))
+  if (flagged) return flagged
+  return cleanLabel(instancesDirName(storagePath, cwd))
+}
+
+// "PearUp — User2", or just "PearUp" when this copy has no label.
+function windowTitleFor (label) {
+  return label ? `PearUp — ${label}` : 'PearUp'
+}
+
+// Optional `--window-position x,y` (screen pixels), used by the multi launcher
+// to cascade the windows so they do not stack exactly on top of each other.
+function parseWindowPosition (value) {
+  if (typeof value !== 'string') return null
+  const m = /^\s*(-?\d+)\s*,\s*(-?\d+)\s*$/.exec(value)
+  if (!m) return null
+  return { x: Number(m[1]), y: Number(m[2]) }
+}
