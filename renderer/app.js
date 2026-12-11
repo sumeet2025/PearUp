@@ -973,10 +973,8 @@ function groupRoomHint () {
 function savePolicy () {
   send({
     cmd: 'tree-policy',
-    quota: Number($('pol-quota').value),
-    spamRevoke: Number($('pol-revoke').value),
-    spamRemove: Number($('pol-remove').value),
-    falseReports: Number($('pol-false').value)
+    // the other policy fields are from 0.4.0; the app keeps their current values
+    quota: Number($('pol-quota').value)
   })
 }
 
