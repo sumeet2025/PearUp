@@ -11,4 +11,5 @@ const r = makeReport(a, evaluateTree(recs, { room }), { target: b.id, text: 'x' 
 recs.push(r)
 const st = evaluateTree(recs, { room, reader: o })
 const st2 = evaluateTree(recs, { room, reader: b })
-Bare.IPC.write(JSON.stringify({ owner: st.reports.size, target: st2.reports.size, boxes: r.b.boxes.length }) + '\n')
+const readable = (x) => [...x.reports.values()].filter((y) => y.readable).length
+Bare.IPC.write(JSON.stringify({ owner: readable(st), target: readable(st2), boxes: r.b.boxes.length, points: st2.nodes.get(a.id).points }) + '\n')

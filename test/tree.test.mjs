@@ -6,7 +6,7 @@ import { generateInvite, deriveInviteKeys } from '../lib/invite.mjs'
 import {
   makeGenesis, makeInviteNote, makeJoin, makeRecord, evaluateTree, acceptRecord, cleanRecord,
   verifyRecord, recordId, roomIdFor, counters, alertsFor, alertRecipients, activeNotes, treeView,
-  canInvite, canReport, isBannedIn, autoActions, redeemSig, makeReport, reportJudges, openReportCount
+  canInvite, canReport, isBannedIn, autoActions, redeemSig, makeReport, makeLegacyReport, reportJudges, openReportCount, reportActions, pointsOf
 } from '../lib/tree.mjs'
 
 // A little world: an owner, a room, and helpers that add members by invite.
@@ -35,9 +35,18 @@ function world () {
     ids[name] = me
     return me
   }
-  const report = (by, f) => { const r = makeReport(by, evaluateTree(recs, { room }), f, tick()); recs.push(r); return r }
+  const report = (by, f) => { const r = makeReport(by, evaluateTree(recs, { room, reader: by }), f, tick()); if (r) recs.push(r); return r }
+  // a report in the 0.4.0 format (older logs)
+  const legacyReport = (by, f) => { const r = makeLegacyReport(by, evaluateTree(recs, { room }), f, tick()); recs.push(r); return r }
+  // a verdict as the judge's app would send it
+  const rule = (by, rep, vd) => {
+    const id = recordId(rep.b)
+    const st = evaluateTree(recs, { room, reader: by })
+    const a = reportActions(st, by.id, st.reports.get(id))
+    return add(by, 'verdict', { report: id, vd, l: a.l ?? 0, s: a.s ?? '0'.repeat(32) })
+  }
   const add = (by, type, fields) => { const r = makeRecord(by, room, type, fields, tick()); recs.push(r); return r }
-  return { owner, room, recs, ids, invite, join, add, report, eval: eval_, tick }
+  return { owner, room, recs, ids, invite, join, add, report, legacyReport, rule, eval: eval_, tick }
 }
 
 test('records: signatures, schema and room binding', () => {
@@ -203,19 +212,16 @@ test('spam reports: validation, alerts and counters', () => {
   const s = w.join(b, 'S')
   const outsider = generateIdentity()
   w.report(outsider, { target: s.id, reason: 'spam' }) // not a member
-  w.report(s, { target: s.id, reason: 'spam' }) // self
+  assert.equal(w.report(s, { target: s.id, reason: 'spam' }), null, 'no self reports')
   const r1 = w.report(a, { target: s.id, uid: 'm1', text: 'buy coins', reason: 'spam' })
-  w.report(a, { target: s.id, uid: 'm1', text: 'buy coins', reason: 'spam' }) // duplicate
   w.report(adm, { target: s.id, uid: 'm2', reason: 'spam' })
   const st = w.eval()
   assert.equal(st.reports.size, 2)
   assert.ok(st.reports.has(recordId(r1.b)))
-  // alerts: owner, admins and the inviter chain (B, A) up to the owner
-  const who = alertRecipients(st, s.id)
-  for (const x of [w.owner, adm, a, b]) assert.ok(who.has(x.id))
-  assert.ok(!who.has(s.id))
-  assert.equal(alertsFor(st, b.id).length, 2)
-  assert.equal(alertsFor(st, s.id).length, 0)
+  // alerts: the judge at the report's level (B, the closest inviter) and staff
+  assert.equal(alertsFor(st, w.owner.id).length, 2)
+  assert.equal(alertsFor(w.eval(b), b.id).length, 2)
+  assert.equal(alertsFor(w.eval(s), s.id).length, 0)
   const { per, branch } = counters(st)
   assert.equal(per.get(s.id).reports, 2)
   assert.equal(per.get(a.id).reportsMade, 1)
@@ -224,23 +230,20 @@ test('spam reports: validation, alerts and counters', () => {
   assert.ok(treeView(st, adm.id).nodes.find((n) => n.ipk === s.id).counts)
   assert.equal(treeView(st, b.id).nodes.find((n) => n.ipk === s.id).counts, null)
 })
-
-test('policy: 2 confirmed spammers revoke invites, 5 remove the inviter; owner can undo', () => {
+test('policy: confirmed spammers cost their inviter points: no invites under 50; the owner can undo', () => {
   const w = world()
   const inviter = w.join(w.owner, 'Inv')
   const keepMe = w.join(inviter, 'Good')
   const spammers = []
-  for (let i = 0; i < 5; i++) spammers.push(w.join(inviter, 'S' + i))
-  const confirm = (s) => {
-    w.report(keepMe, { target: s.id, reason: 'spam' })
-    return w.add(w.owner, 'prune', { target: s.id, branch: false, spam: true, keep: [] })
-  }
+  for (let i = 0; i < 4; i++) spammers.push(w.join(inviter, 'S' + i))
+  const confirm = (s) => w.add(w.owner, 'prune', { target: s.id, branch: false, spam: true, keep: [] })
   confirm(spammers[0])
   let st = w.eval()
+  assert.equal(pointsOf(st, inviter.id), 70)
   assert.equal(canInvite(st, inviter.id), true)
   const p2 = confirm(spammers[1])
   st = w.eval()
-  assert.equal(canInvite(st, inviter.id), false, 'lost invite rights at 2')
+  assert.equal(canInvite(st, inviter.id), false, 'under 50 after 2')
   assert.equal(isBannedIn(st, inviter.id), false)
   assert.deepEqual(autoActions(st).map((x) => x.kind), ['invite'])
   // a non-spam prune doesn't count
@@ -249,23 +252,19 @@ test('policy: 2 confirmed spammers revoke invites, 5 remove the inviter; owner c
   w.add(w.owner, 'prune', { target: o1.id, branch: false, spam: false, keep: [] })
   assert.equal(canInvite(w.eval(), other.id), true)
 
-  for (let i = 2; i < 5; i++) confirm(spammers[i])
+  for (let i = 2; i < 4; i++) confirm(spammers[i])
   st = w.eval()
-  assert.equal(isBannedIn(st, inviter.id), true, 'removed at 5')
-  assert.equal(isBannedIn(st, keepMe.id), false, 'the inviter\'s good invitee stays')
-  assert.equal(counters(st).per.get(inviter.id).spammersInvited, 5)
-  assert.equal(counters(st).branch.get(inviter.id).confirmed, 5)
+  assert.equal(isBannedIn(st, inviter.id), false, 'nobody is removed automatically any more')
+  assert.deepEqual(autoActions(st).map((x) => x.kind).sort(), ['flag', 'invite', 'report'])
+  assert.equal(isBannedIn(st, keepMe.id), false)
+  assert.equal(counters(st).per.get(inviter.id).spammersInvited, 4)
+  assert.equal(counters(st).branch.get(inviter.id).confirmed, 4)
 
-  // owner override undoes the automatic removal (but not the revoke)
-  w.add(w.owner, 'override', { target: inviter.id, what: 'remove' })
-  st = w.eval()
-  assert.equal(isBannedIn(st, inviter.id), false)
-  assert.equal(canInvite(st, inviter.id), false)
-  // undoing a spam prune lowers the count
+  // the owner's override lets them invite again
   w.add(w.owner, 'override', { target: inviter.id, what: 'invite' })
   assert.equal(canInvite(w.eval(), inviter.id), true)
 
-  // an admin can't override
+  // an admin can't override; undoing a spam prune gives the points back
   const w2 = world()
   const i2 = w2.join(w2.owner, 'I2')
   const adm = w2.join(w2.owner, 'Adm')
@@ -277,46 +276,34 @@ test('policy: 2 confirmed spammers revoke invites, 5 remove the inviter; owner c
   assert.equal(canInvite(w2.eval(), i2.id), false)
   w2.add(w2.owner, 'unprune', { prune: recordId(pp.b) })
   assert.equal(canInvite(w2.eval(), i2.id), true, 'undoing a spam prune un-confirms the spammer')
+  assert.equal(pointsOf(w2.eval(), i2.id), 70)
   assert.ok(p2)
 })
-
-test('policy: false reports cost the right to report; thresholds are owner settings', () => {
+test('policy: dismissed reports cost their stake; only the owner sets the invite quota', () => {
   const w = world()
   const adm = w.join(w.owner, 'Adm')
   w.add(w.owner, 'role', { target: adm.id, role: 'admin' })
   const r = w.join(w.owner, 'Reporter')
-  const victims = [0, 1, 2, 3].map((i) => w.join(w.owner, 'V' + i))
-  for (let i = 0; i < 3; i++) {
-    const rep = w.report(r, { target: victims[i].id, reason: 'spam' })
-    w.add(adm, 'dismiss', { report: recordId(rep.b) })
-  }
-  w.report(r, { target: victims[3].id, reason: 'spam' })
+  const victims = [0, 1, 2].map((i) => w.join(w.owner, 'V' + i))
+  for (let i = 0; i < 3; i++) w.rule(adm, w.report(r, { target: victims[i].id, reason: 'spam' }), 'dismiss')
   let st = w.eval()
-  assert.equal(canReport(st, r.id), false)
-  assert.equal([...st.reports.values()].filter((x) => x.by === r.id).length, 3, 'the 4th report is refused')
+  assert.equal(pointsOf(st, r.id), 85)
+  assert.equal(canReport(st, r.id), true, 'three false reports are 15 points, not a ban')
   assert.equal(counters(st).per.get(r.id).falseReports, 3)
-  // a member can't dismiss
+  // a member can't rule on a report
   const rep2 = w.report(victims[0], { target: victims[1].id })
-  w.add(victims[2], 'dismiss', { report: recordId(rep2.b) })
-  assert.equal(w.eval().reports.get(recordId(rep2.b)).dismissed, null)
-  // owner undo
-  w.add(w.owner, 'override', { target: r.id, what: 'report' })
-  assert.equal(canReport(w.eval(), r.id), true)
+  w.rule(victims[2], rep2, 'dismiss')
+  assert.equal(w.eval().reports.get(recordId(rep2.b)).status, 'open')
 
-  // owner changes the thresholds; others can't
+  // owner changes the quota; others can't
   const w2 = world()
   const r2 = w2.join(w2.owner, 'R2')
-  const v = w2.join(w2.owner, 'V')
   w2.add(r2, 'policy', { quota: 1, spamRevoke: 1, spamRemove: 1, falseReports: 1 })
-  assert.equal(w2.eval().policy.falseReports, 3)
+  assert.notEqual(w2.eval().policy.quota, 1, 'a member cannot change it')
   w2.add(w2.owner, 'policy', { quota: 1, spamRevoke: 1, spamRemove: 2, falseReports: 1 })
-  const rep = w2.report(r2, { target: v.id })
-  w2.add(w2.owner, 'dismiss', { report: recordId(rep.b) })
   st = w2.eval()
-  assert.equal(st.policy.falseReports, 1)
-  assert.equal(canReport(st, r2.id), false)
+  assert.equal(st.policy.quota, 1)
 })
-
 test('a banned inviter\'s open invites stop working', () => {
   const w = world()
   const a = w.join(w.owner, 'A')
@@ -350,7 +337,7 @@ test('attribution: a join belongs to the member who signed the invite note, whoe
   assert.equal(acceptRecord({ b: { ...j.b, by: a.id }, s: j.s }, w.room), null)
 })
 
-test('inviters judge reports about their own branch; the owner or an admin can overrule', () => {
+test('older 0.4.0 reports: inviters judge their own branch; the owner or an admin can overrule', () => {
   const w = world()
   const adm = w.join(w.owner, 'Adm')
   w.add(w.owner, 'role', { target: adm.id, role: 'admin' })
@@ -358,7 +345,7 @@ test('inviters judge reports about their own branch; the owner or an admin can o
   const b = w.join(a, 'B')
   const s = w.join(b, 'S')
   const stranger = w.join(w.owner, 'Stranger')
-  const rep = (by, uid) => w.report(by, { target: s.id, uid, reason: 'spam' })
+  const rep = (by, uid) => w.legacyReport(by, { target: s.id, uid, reason: 'spam' })
   const r1 = rep(stranger, 'm1')
   const id1 = recordId(r1.b)
   let st = w.eval()
@@ -399,41 +386,6 @@ test('inviters judge reports about their own branch; the owner or an admin can o
   assert.equal(isBannedIn(st, s.id), true)
   assert.equal(counters(st).per.get(s.id).confirmed, true)
   assert.equal(re.b.t, 'reopen')
-})
-
-test('an inviter\'s "not spam" counts as a false report only when staff agree; reopening takes it back', () => {
-  const w = world()
-  const adm = w.join(w.owner, 'Adm')
-  w.add(w.owner, 'role', { target: adm.id, role: 'admin' })
-  const a = w.join(w.owner, 'A')
-  const s = w.join(a, 'S')
-  const rep = w.join(w.owner, 'Rep')
-  const ids = []
-  for (let i = 0; i < 3; i++) {
-    const r = w.report(rep, { target: s.id, uid: 'm' + i, reason: 'spam' })
-    ids.push(recordId(r.b))
-    w.add(a, 'dismiss', { report: ids[i] })
-  }
-  let st = w.eval()
-  assert.equal(canReport(st, rep.id), true, 'three inviter dismissals alone do not silence the reporter')
-  // staff agree with all three: now they are false reports (default limit 3)
-  for (const id of ids) w.add(adm, 'dismiss', { report: id })
-  st = w.eval()
-  assert.equal(st.reports.get(ids[0]).dismissed.staff, true)
-  assert.equal(st.reports.get(ids[0]).dismissed.first, a.id, 'the inviter stays on the record')
-  assert.equal(canReport(st, rep.id), false)
-  assert.equal(counters(st).per.get(rep.id).falseReports, 3)
-  // only the owner can overturn a decision by staff
-  w.add(adm, 'reopen', { report: ids[0] })
-  assert.equal(w.eval().reports.get(ids[0]).dismissed.staff, true, 'an admin cannot reopen staff decisions')
-  w.add(w.owner, 'reopen', { report: ids[0] })
-  st = w.eval()
-  assert.equal(st.reports.get(ids[0]).dismissed, null)
-  assert.equal(canReport(st, rep.id), true, 'the penalty goes away with the reopened report')
-  // members outside the chain can't dismiss at all
-  const other = w.join(w.owner, 'Other')
-  w.add(other, 'dismiss', { report: ids[0] })
-  assert.equal(w.eval().reports.get(ids[0]).dismissed, null)
 })
 
 test('regular members only see their own branch; the owner and admins see everyone', () => {
@@ -489,42 +441,48 @@ function reportWorld () {
   return { w, adm, u2, u3, u4, u21, s }
 }
 
-test('a report is sealed: the stored record names neither the reporter nor the target nor the text', () => {
-  const { w, u3, s } = reportWorld()
+test('a report is sealed: the stored record names neither the target nor the text', () => {
+  const { w, u3, s, u2, u21 } = reportWorld()
   const rep = w.report(u3, { target: s.id, uid: 'msg-1', text: 'buy my coins', reason: 'spam' })
   const raw = JSON.stringify(rep)
-  for (const secret of [u3.id, s.id, 'buy my coins', 'msg-1']) assert.ok(!raw.includes(secret), 'not in the replicated record')
-  assert.notEqual(rep.b.by, u3.id, 'signed by a throwaway key')
-  assert.ok(acceptRecord(rep, w.room), 'still a valid signed record')
-  // changing it breaks the signature; the throwaway key can't be swapped either
+  for (const secret of [s.id, u2.id, u21.id, 'buy my coins', 'msg-1']) assert.ok(!raw.includes(secret), 'not in the replicated record')
+  assert.equal(rep.b.by, u3.id, 'the reporter signs it, because their points move')
+  assert.ok(acceptRecord(rep, w.room), 'a valid signed record')
   const tampered = { b: { ...rep.b, boxes: [...rep.b.boxes].reverse().concat(rep.b.boxes[0]) }, s: rep.s }
   assert.equal(acceptRecord(tampered, w.room), null)
   assert.equal(acceptRecord({ b: { ...rep.b, by: generateIdentity().id }, s: rep.s }, w.room), null)
+  // the 0.4.0 format is still accepted (older logs)
+  const old = makeLegacyReport(u3, w.eval(), { target: s.id, reason: 'spam' }, w.tick())
+  assert.notEqual(old.b.by, u3.id)
+  assert.ok(acceptRecord(old, w.room))
 })
-
 test('only the judges can read a report: the reported person and unrelated members learn nothing', () => {
   const { w, adm, u2, u3, u4, u21, s } = reportWorld()
   w.report(u3, { target: s.id, uid: 'm1', text: 'buy coins', reason: 'spam' })
   const asReader = (who) => w.eval(who)
+  const readable = (st) => [...st.reports.values()].filter((r) => r.readable).length
   // judges: the owner, the admin and the reported person's inviter chain
   for (const j of [w.owner, adm, u2, u21]) {
     const st = asReader(j)
-    assert.equal(st.reports.size, 1, 'a judge reads the report')
+    assert.equal(readable(st), 1, 'a judge reads the report')
     const v = treeView(st, j.id)
     assert.equal(v.reports[0].by, u3.id)
     assert.equal(v.reports[0].text, 'buy coins')
     assert.ok(v.names[u3.id], 'a judge gets the reporter\'s name even outside their branch')
     assert.ok(v.log.some((e) => e.t === 'report' && e.by === u3.id && e.target === s.id))
-    assert.equal(v.alerts.length, 1)
+    // alerts go to whoever can act now: staff, and the closest inviter (User2.1)
+    assert.equal(v.alerts.length, j === u2 ? 0 : 1)
   }
   // the reporter keeps a copy of their own report, but gets no alert about it
   const own = treeView(asReader(u3), u3.id)
   assert.equal(own.reports.length, 1)
   assert.equal(own.alerts.length, 0)
-  // the reported person, an unrelated member and a device with no key see nothing at all
-  for (const x of [s, u4, generateIdentity(), null]) {
+  // User4 sits at User2's depth outside that branch, so they may vote on it
+  assert.equal(asReader(u4).reports.values().next().value.mine.role, 'v')
+  // the reported person, an outsider and a device with no key see nothing at all
+  for (const x of [s, generateIdentity(), null]) {
     const st = x ? asReader(x) : evaluateTree(w.recs, { room: w.room })
-    assert.equal(st.reports.size, 0)
+    assert.equal(readable(st), 0)
     if (!x || !st.nodes.has(x.id)) continue
     const v = treeView(st, x.id)
     assert.equal(v.reports.length, 0)
@@ -544,33 +502,28 @@ test('the reported person is not a judge, even when they are an admin', () => {
   assert.ok(!reportJudges(st0, adm.id, owner2.id).includes(adm.id))
   assert.ok(reportJudges(st0, adm.id, owner2.id).includes(w.owner.id))
   w.report(owner2, { target: adm.id, reason: 'spam' })
-  assert.equal(w.eval(adm).reports.size, 0, 'an admin does not see who reported them')
-  assert.equal(w.eval(w.owner).reports.size, 1)
-  assert.equal(w.eval(owner2).reports.size, 1)
+  const id = recordId(w.recs.at(-1).b)
+  assert.equal(w.eval(adm).reports.get(id).readable, false, 'an admin does not read a report about themselves')
+  assert.equal(treeView(w.eval(adm), adm.id).reports.length, 0)
+  assert.equal(w.eval(w.owner).reports.get(id).target, adm.id)
+  assert.equal(w.eval(owner2).reports.get(id).readable, true)
 })
 
-test('false reports and rate limits still work for the judges and for the reporter', () => {
+test('rate limits work the same for the judges and for the reporter', () => {
   const { w, adm, u3, s, u4, u21 } = reportWorld()
-  const ids = []
-  for (let i = 0; i < 3; i++) {
-    const r = w.report(u3, { target: s.id, uid: 'x' + i, reason: 'spam' })
-    ids.push(recordId(r.b))
-  }
-  w.report(u3, { target: s.id, uid: 'x0', reason: 'spam' }) // duplicate of an open report
-  assert.equal(w.eval().reports.size, 3)
-  for (const id of ids) w.add(adm, 'dismiss', { report: id })
-  // owner, admin and the reporter's own device all see the reporter locked out
-  for (const who of [w.owner, adm, u3]) assert.equal(canReport(w.eval(who), u3.id), false, 'reporting is off after 3 false reports')
-  // a device that can't read them has no opinion, and dismissals there change nothing
-  assert.equal(w.eval(u4).reports.size, 0)
-  // the inviter of the reported person can judge it; it is their decision to make, not a stranger's
+  const reps = []
+  for (let i = 0; i < 6; i++) reps.push(w.report(u3, { target: s.id, uid: 'x' + i, reason: 'spam' }))
+  // owner, admin, the reporter and a device that can't read any of it agree: 5 waiting reports at most
+  for (const who of [w.owner, adm, u3, u4]) assert.equal([...w.eval(who).reports.values()].filter((r) => r.by === u3.id).length, 5)
+  for (const r of reps.slice(0, 3)) w.rule(adm, r, 'dismiss')
+  for (const who of [w.owner, adm, u3, u4]) assert.equal(pointsOf(w.eval(who), u3.id), 75, 'five stakes; a dismissal costs nothing more')
+  // the inviter of the reported person can judge it; the reporter can't judge their own report
   const r2 = w.report(u4, { target: s.id, uid: 'y', reason: 'spam' })
   const id2 = recordId(r2.b)
-  assert.ok(treeView(w.eval(u21), u21.id).reports.find((r) => r.id === id2).canDismiss)
-  w.add(u4, 'dismiss', { report: id2 })
-  assert.equal(w.eval().reports.get(id2).dismissed, null, 'the reporter is not a judge of their own report')
+  assert.ok(treeView(w.eval(u21), u21.id).reports.find((r) => r.id === id2).canRule)
+  w.rule(u4, r2, 'dismiss')
+  assert.equal(w.eval().reports.get(id2).status, 'open', 'the reporter is not a judge of their own report')
 })
-
 test('removals decide who is a confirmed spammer without reading any report, so every device agrees', () => {
   const { w, adm, u2, u3, u4, u21, s } = reportWorld()
   const s2 = w.join(s, 'Deep')

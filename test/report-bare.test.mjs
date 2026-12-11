@@ -17,5 +17,5 @@ test('sealed reports work in the Bare runtime: the judge reads it, the reported 
   while (!out.includes('\n') && Date.now() < end) await new Promise((r) => setTimeout(r, 100))
   try { w.destroy && w.destroy() } catch {}
   assert.ok(out.includes('\n'), 'the worker answered. stderr: ' + err)
-  assert.deepEqual(JSON.parse(out.split('\n')[0]), { owner: 1, target: 0, boxes: 2 })
+  assert.deepEqual(JSON.parse(out.split('\n')[0]), { owner: 1, target: 0, boxes: 2, points: 95 })
 })
