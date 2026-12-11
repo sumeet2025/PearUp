@@ -74,7 +74,7 @@ Automated tests and two Electron windows on a Linux local testnet; Sumeet also r
 - [x] macOS, Linux, and Windows desktop (same Electron codebase). Holepunch/Hyperswarm/Bare run on all three, so a Windows player can join the same room as a Mac player
 - [x] **Personal invites and an invite tree** (0.4.0): any member invites with their own one-time words, a signed who-invited-whom tree, admins, branch removal with a key change, spam reports with alerts and counters, and automatic owner rules — see [Invite tree rooms](#invite-tree-rooms-040)
 - [x] **Trust points and report appeals** (0.5.0, not released yet): reports stake points and climb the invite tree one level at a time, peers outside the branch can vote, and the fixed spam limits are replaced by points — see [Spam reports and trust points](#spam-reports-and-trust-points)
-- [x] `npm test` (182 tests) and an offline local-DHT flow (`npm run testnet`)
+- [x] `npm test` (188 tests) and an offline local-DHT flow (`npm run testnet`)
 
 ### What's on the way next
 
