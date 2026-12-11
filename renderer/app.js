@@ -970,12 +970,15 @@ function groupRoomHint () {
   hint.classList.remove('hidden')
 }
 
+// the owner's report settings: every input in the Rules tab carries its setting name in data-rule
 function savePolicy () {
-  send({
-    cmd: 'tree-policy',
-    // the other policy fields are from 0.4.0; the app keeps their current values
-    quota: Number($('pol-quota').value)
-  })
+  const f = { cmd: 'tree-rules' }
+  for (const inp of document.querySelectorAll('#pol-fields input[data-rule]')) f[inp.dataset.rule] = Number(inp.value)
+  send(f)
+}
+
+function resetPolicy () {
+  if (confirm('Set all report settings back to the defaults? Points people already have stay as they are.')) send({ cmd: 'tree-rules', reset: true })
 }
 
 function renderTreeTab () {

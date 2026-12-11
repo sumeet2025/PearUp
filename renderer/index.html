@@ -184,6 +184,7 @@
             </div>
           </div>
           <div id="tree-me" class="tv-status"></div>
+          <div id="tree-owner-invited" class="tv-status tv-owner-inv hidden"></div>
           <div class="tv-body">
             <div id="tv-pane-tree" class="tv-work">
               <div class="tv-left">
@@ -202,10 +203,12 @@
             <div id="tv-pane-rules" class="hidden">
               <div id="tree-policy-box">
                 <p id="pol-note" class="text-xs text-slate-500 mb-2"></p>
-                <div class="grid grid-cols-2 gap-2 items-start text-xs text-slate-400 max-w-lg">
-                  <label>Invites per member (0 = no limit)<input id="pol-quota" type="number" min="0" max="1000" class="pol-in" /></label>
+                <h4 class="tv-h">Report settings</h4>
+                <div id="pol-fields" class="grid grid-cols-2 gap-2 items-start text-xs text-slate-400 max-w-2xl"></div>
+                <div class="mt-3 flex gap-2">
+                  <button type="button" id="pol-save" class="ctl-btn">Save settings</button>
+                  <button type="button" id="pol-reset" class="ctl-btn">Reset to defaults</button>
                 </div>
-                <button type="button" id="pol-save" class="ctl-btn mt-3">Save settings</button>
                 <h4 class="tv-h mt-4">Trust points</h4>
                 <ul id="pol-points" class="pol-points"></ul>
               </div>

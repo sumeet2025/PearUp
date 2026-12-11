@@ -119,6 +119,7 @@ function renderTreeMap (R, v, idx, ui) {
     if (n.ipk === v.me) row.appendChild(el('span', 'badge', 'you'))
     if (n.role === 'owner') row.appendChild(el('span', 'badge badge-host', 'owner'))
     if (n.role === 'admin') row.appendChild(el('span', 'badge badge-admin', 'admin'))
+    if (n.byOwner && !n.banned) row.appendChild(el('span', 'badge badge-owner-inv', 'Invited by owner'))
     if (n.banned) row.appendChild(el('span', 'badge badge-removed', 'removed'))
     const peers = peersIn(idx, n.ipk)
     if (kids.length && peers > 1) row.appendChild(el('span', 'tv-pill', `${peers} peers`))
@@ -278,12 +279,14 @@ function renderInspector (R, v, idx, ui) {
   if (n.rightsRevoked) notes.push('Invite rights taken away')
   if (n.overrides.length) notes.push('The owner allows: ' + n.overrides.map((w) => ({ invite: 'invites whatever the points', remove: 'staying (older rule)', report: 'reports whatever the points' })[w]).join(', '))
   if (n.via === 'legacy') notes.push('Came over from the old room')
+  if (n.byOwner) notes.unshift('Invited directly by the owner')
   for (const t of notes) box.appendChild(el('div', 'tv-note', t))
 
   // trust points (for the member themselves and for the owner and admins) and counters
   box.appendChild(el('h4', 'tv-h', 'Trust'))
   const sp = spammersInvited(idx, n.ipk)
   const stats = el('div', 'tv-stats')
+  if (n.role === 'owner') stats.appendChild(statRow('Trust points', 'owner · not scored', false))
   if (n.points != null) {
     const lim = n.flagged ? ` · under ${rules.flag}: flagged` : n.autoRevoked ? ` · under ${rules.noInvites}: no invites` : ''
     stats.appendChild(statRow('Trust points', `${n.points}${lim}`, n.points < (rules.noInvites || 50)))
@@ -434,23 +437,65 @@ function pointsRules (p) {
   return [
     `Everyone starts with ${p.start} trust points.`,
     `Reporting someone as spam stakes ${p.stake} points. If the report is confirmed you get them back plus ${p.bonus}; if it is dismissed you lose them.`,
-    `A report goes first to the person who invited the reported member. If they say "not spam", the reporter can appeal one level up the invite chain, until it reaches the owner and admins. Appeals cost ${p.appeal}, then ${p.appeal * 2}, ${p.appeal * 4} …, and come back with the stake when the report is confirmed.`,
+    `A report goes first to the person who invited the reported member. If they say "not spam", the reporter can appeal one level up the invite chain, until it reaches the owner and admins. Appeals cost ${p.appeal}, then ${p.appeal + p.appealStep}, then ${p.appeal + p.appealStep * 2} …, and come back with the stake when the report is confirmed.`,
     `When a higher level says "spam", everyone below who said "not spam" loses ${p.overturned} points.`,
-    `A few members at the same level, from outside the reported member's branch, can vote. Votes count by the voter's points (up to ${p.voteWeightMax}× each); ${p.votesToSkip} full votes move the report up a level for free.`,
+    `Up to ${p.voters} members at the same level, from outside the reported member's branch, can vote. Votes count by the voter's points (up to ${p.voteWeightMax}× each); ${p.votesToSkip} full votes move the report up a level for free.`,
     `Inviting someone who is removed for spam costs ${p.spammerInvited} points.`,
-    `Under ${p.noInvites} points: no invites. Under ${p.flag}: flagged for the owner and admins. Under ${p.stake}: no reports.`,
-    `At most ${p.openReports} of your reports can be waiting at once. The owner and admins are scored too, but these limits don't apply to them.`
+    `Under ${p.noInvites} points: no invites. Under ${p.flag}: flagged for the owner and admins. Under ${Math.max(p.minReport, p.stake)}: no reports.`,
+    `At most ${p.openReports} of your reports can be waiting at once. Admins are scored too, but these limits don't apply to them. The room owner is never scored.`
   ]
+}
+
+// The owner's report settings: label, and what it does. Everyone sees them; only the owner can edit.
+const RULE_FIELDS = [
+  ['stake', 'Report stake (points)', 'Staked when someone reports a member'],
+  ['bonus', 'Confirmed bonus (points)', 'Paid on top of the stake when a report is confirmed'],
+  ['appeal', 'First appeal costs (points)', 'What the first appeal costs'],
+  ['appealStep', 'Each further appeal costs more by', 'Added to the cost of every further appeal'],
+  ['overturned', 'Overturned judge loses (points)', 'For each judge a higher level overturns'],
+  ['spammerInvited', 'Inviter of a removed spammer loses', 'When someone is removed for spam'],
+  ['noInvites', 'No invites under (points)', 'Members under this can’t make invites'],
+  ['flag', 'Flagged under (points)', 'Members under this are flagged for the owner and admins'],
+  ['minReport', 'Least points needed to report', 'Never less than the stake'],
+  ['voters', 'Voters per level', 'Peers from outside the branch who may vote on a report'],
+  ['votesToSkip', 'Votes needed to skip a level', 'Votes count by points: 100 points is one vote'],
+  ['openReports', 'Most open reports per person', 'Reports one member can have waiting at once'],
+  ['quota', 'Invites per member (0 = no limit)', 'The owner and admins have no limit']
+]
+
+function renderRuleFields (v, owner) {
+  const box = $('pol-fields')
+  if (!box.childNodes.length) {
+    for (const [key, label, hint] of RULE_FIELDS) {
+      const lab = el('label', '', label)
+      const inp = document.createElement('input')
+      inp.type = 'number'
+      inp.className = 'pol-in'
+      inp.dataset.rule = key
+      inp.title = hint
+      lab.appendChild(inp)
+      lab.appendChild(el('span', 'tv-hint', hint))
+      box.appendChild(lab)
+    }
+  }
+  for (const inp of box.querySelectorAll('input[data-rule]')) {
+    const k = inp.dataset.rule
+    const b = v.ruleBounds && v.ruleBounds[k]
+    if (b) { inp.min = b[0]; inp.max = b[1] }
+    inp.disabled = !owner // read-only for everyone but the owner
+    inp.readOnly = !owner
+    if (document.activeElement !== inp) inp.value = v.rules[k]
+  }
 }
 
 function renderRulesPane (v) {
   const owner = v.myRole === 'owner'
   $('pol-save').classList.toggle('hidden', !owner)
+  $('pol-reset').classList.toggle('hidden', !owner)
   $('pol-note').textContent = owner
-    ? 'Applied automatically and the same way on every device. In the tree you can let someone invite or report whatever their points.'
-    : 'Set by the owner. You can read them but not change them.'
-  $('pol-quota').disabled = !owner
-  if (!$('tree-policy-box').contains(document.activeElement)) $('pol-quota').value = v.policy.quota
+    ? 'Only you can change these. A change is signed and counts from that moment on: points people already have stay as they are, and every device applies it the same way. You are never scored yourself.'
+    : 'Set by the room owner. You can read them but not change them.'
+  renderRuleFields(v, owner)
   const ul = $('pol-points')
   ul.innerHTML = ''
   if (v.rules) for (const t of pointsRules(v.rules)) ul.appendChild(el('li', '', t))
@@ -491,7 +536,13 @@ function renderTree () {
   $('tree-me').textContent = `You are ${roleText}. ` +
     (v.canInvite ? (v.invitesLeft < 0 ? 'You can invite people.' : `You have ${v.invitesLeft} invite${v.invitesLeft === 1 ? '' : 's'} left.`) : "You can't invite people right now.") +
     (v.canReport ? '' : " You can't report spam right now.") +
-    (v.points != null ? ` You have ${v.points} trust point${v.points === 1 ? '' : 's'}.` : '')
+    (v.points != null ? ` You have ${v.points} trust point${v.points === 1 ? '' : 's'}.` : '') +
+    (v.ownerExempt ? ' Trust points don’t apply to the owner.' : '')
+
+  // who the owner invited directly: visible to every member
+  const oi = $('tree-owner-invited')
+  oi.classList.toggle('hidden', !(v.ownerInvited && v.ownerInvited.length))
+  oi.textContent = v.ownerInvited && v.ownerInvited.length ? 'Invited by the owner: ' + v.ownerInvited.map((x) => x.nick || x.ipk.slice(0, 8)).join(', ') : ''
 
   // sub-tabs: Rules for the owner (read-only for admins), Reports only when there are some
   const openInvites = renderInvitesPane(R, v, ui)
@@ -538,4 +589,5 @@ function initTreeUi () {
   $('tv-show-used').onclick = () => { const R = activeRoom(); if (!R) return; const ui = treeUiState(R); ui.showUsed = !ui.showUsed; renderTree() }
 
   $('pol-save').onclick = savePolicy
+  $('pol-reset').onclick = resetPolicy
 }

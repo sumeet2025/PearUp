@@ -301,6 +301,9 @@ html, body {
 .tree-meta { font-size: 0.72rem; color: #94a3b8; margin-top: 0.15rem; }
 .tree-counts { font-size: 0.72rem; color: #fbbf24; margin-top: 0.1rem; }
 .tree-acts { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.2rem; }
+.badge-owner-inv { background: rgba(251, 191, 36, 0.12); color: #fcd34d; }
+.tv-hint { display: block; font-size: 0.68rem; color: #64748b; margin-top: 0.15rem; }
+.tv-owner-inv { padding-top: 0; color: #cbd5e1; }
 .badge-admin { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; }
 .badge-removed { background: rgba(248, 113, 113, 0.15); color: #fca5a5; }
 .badge-alert { display: inline-block; min-width: 1.1rem; padding: 0 0.3rem; border-radius: 999px; background: #f43f5e; color: white; font-size: 0.7rem; line-height: 1.1rem; text-align: center; margin-left: 0.25rem; }
