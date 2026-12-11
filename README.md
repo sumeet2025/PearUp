@@ -73,7 +73,8 @@ Automated tests and two Electron windows on a Linux local testnet; Sumeet also r
 - [x] Blitz Quiz (host-authoritative; kept from the original app)
 - [x] macOS, Linux, and Windows desktop (same Electron codebase). Holepunch/Hyperswarm/Bare run on all three, so a Windows player can join the same room as a Mac player
 - [x] **Personal invites and an invite tree** (0.4.0): any member invites with their own one-time words, a signed who-invited-whom tree, admins, branch removal with a key change, spam reports with alerts and counters, and automatic owner rules — see [Invite tree rooms](#invite-tree-rooms-040)
-- [x] `npm test` (170 tests) and an offline local-DHT flow (`npm run testnet`)
+- [x] **Trust points and report appeals** (0.5.0, not released yet): reports stake points and climb the invite tree one level at a time, peers outside the branch can vote, and the fixed spam limits are replaced by points — see [Spam reports and trust points](#spam-reports-and-trust-points)
+- [x] `npm test` (182 tests) and an offline local-DHT flow (`npm run testnet`)
 
 ### What's on the way next
 
@@ -459,29 +460,53 @@ New rooms use **personal invites** by default (*Room type → Personal invites +
 - **Invite rights**: the owner and admins can stop someone from inviting without removing them (*Stop invites* / *Allow invites*), and set a per-member invite limit (default 10).
 - I did not build newcomer probation; it was optional.
 
-### Spam reports
+### Spam reports and trust points
 
-- Any member can **🚩 report** a member (from the tree) or a chat message. Only the reporter sees the "Reported as spam" confirmation; nobody else is told anything unless they judge it.
-- **Reports are sealed.** The signed log is copied to every member, so a report is stored as an opaque record signed by a throwaway key. The reporter, the reported member, the message excerpt and the reason are encrypted separately to each judge's device key (a libsodium sealed box, with the key converted from the judge's identity key), plus one copy for the reporter. The judges are the owner, the admins and the reported member's inviter chain up to the first admin; the reported member is never one of them. The reporter signs the inside too, so only a real member can file a report and nobody can make one up in someone else's name. A device that is not a judge can't read it: the reported member, other members and the log show nothing, and the report isn't in their tree view, log or alerts. What stays visible in the replicated log is that *some* sealed report record exists, how many people can read it, and, when a judge acts, that a judge dismissed or reopened a report with that id.
-- **Alerts** go to the owner, the admins, and the reported member's inviter chain up to the admins: the 🌳 tab gets a red badge (and the Reports sub-tab a count), with no popup. The reporter sees a short "Reported as spam" confirmation. Everyone else gets nothing.
-- Limits of this: a judge appointed after the report can't read it; the inviters only count the reports they can read (the owner and admins read all of them); and someone who is connected straight to the reporter and runs a modified app could still guess from which connection the record arrived first.
-- The owner and admins get a **moderation list** with *Remove for spam*, *Remove branch* and *Not spam*, plus **counters** in the tree: reports received, confirmed and removed per member, confirmed spammers each inviter brought in, reports each inviter marked not spam (and how many were reopened), and per-branch totals.
-- **Inviters judge their own branch.** Everyone above the reported member, up to the first admin or the owner, sees the report in the tree next to that member and in the moderation list, and can *Remove for spam*, *Remove branch* or mark it *Not spam*. Their *Not spam* is signed and logged under their name, shown in the counters, and **the owner and admins are alerted to look it over**: *Agree: not spam* confirms it, *Reopen* puts it back. A reopened report is **locked**: from then on only the owner or an admin can close it, so an inviter can't keep shielding their own spammer. Only the owner can reopen something an admin decided.
-- **Confirmed spammer**: someone removed for spam (the *spam* tick on a removal) by the owner, an admin or their inviter. Undoing that removal un-confirms them.
-- **False report**: a report that the owner or an admin marks *Not spam* (or agrees is not spam after an inviter did). An inviter's *Not spam* alone does **not** count against the reporter: otherwise an inviter could silence people who report their own invitees. Reopening a report takes the false report back.
+Since 0.5.0 a report goes up the invite tree one level at a time, and every member has **trust points** that every device works out the same way from the signed log. This replaced 0.4.0's fixed limits (2 spammers: no invites, 5: removed, 3 false reports: no reports).
 
-### Automatic rules (owner settings)
+**Trust points**
 
-The owner sets these in **⚙️ Room settings** in the tree tab. They are signed policy records that everyone applies the same way:
-
-| Rule | Default |
+| | Points |
 |---|---|
-| Invites per member | 10 (0 = no limit) |
-| An inviter whose invitees include this many confirmed spammers **loses invite rights** | 2 |
-| … this many confirmed spammers: **the inviter is removed** | 5 |
-| A member with this many false reports **can't report any more** | 3 |
+| Everyone starts with | 100 |
+| Filing a report (the stake) | −5 |
+| Your report is confirmed | +5 back, plus 5 |
+| Your report is dismissed for good | the stake is gone |
+| Appeal to the next level | −10, then −20, −40 … (paid back when the report is confirmed) |
+| A higher level overturns your verdict | −15 |
+| Someone you invited is removed for spam | −30 (back if the owner undoes the removal) |
+| Under 50 | you can't invite |
+| Under 20 | you are flagged for the owner and admins |
+| Under 5 | you can't report |
 
-Every automatic action is computed from the tree alone (so every member reaches the same answer), is shown in the tree and the log as *automatic*, and **the owner can undo it** (*Give back invites*, *Undo auto-removal*, *Allow reports*), which sticks even if the counts don't change. An automatic removal removes only the inviter, not their branch, and it triggers a key change like any removal. Raising the thresholds undoes the actions that no longer apply.
+The owner and admins are scored too, but the limits don't apply to them. The owner can still let one member invite or report whatever their points (*Allow invites anyway*, *Allow reports anyway*). Nobody is removed automatically any more: a flagged member shows up for the owner and admins, who decide.
+
+**How a report moves**
+
+1. Any member can **🚩 report** a member (from the tree) or a chat message, if they can cover the 5-point stake. At most 5 of a member's reports can be waiting at once. Only the reporter sees the *Reported as spam* confirmation.
+2. The report goes first to the reported member's **inviter** (level 1). They see it in the tree and in the Reports tab with **Spam** and **Not spam**. *Spam* can also remove the member.
+3. If they say *Not spam*, the reporter can **appeal** one level up the invite chain (the inviter's inviter, and so on), until it reaches **the owner and admins**. Appeals cost 10, then 20, then 40.
+4. When a higher level says *Spam*, the reporter gets every stake back plus 5, and **every judge below who said *Not spam* loses 15**. When the owner or an admin says *Not spam* after a lower *Spam*, the reporter gives the payout back and the judges who said *Spam* lose 15.
+5. The owner and admins can step in at any level, and their verdict is final. The owner can overturn an admin.
+6. **Votes.** A few members at the same depth in the tree as the current level's judge, picked at random from **outside the reported member's branch** (up to 5 per level), can vote to send the report up. Votes count by the voter's points (100 points = 1 vote, at most 1.5); 3 full votes move the report up a level for free. People from the reported branch can't vote, so a spammer can't build a branch that shields other spammers.
+7. Removing someone for spam also says *Spam* on the reports about them that the remover can decide, so the reporters get their points back.
+
+**Who can see what**
+
+- The reported member never sees the report or who filed it.
+- The report is a signed record in the replicated log. Because points must come out the same on every device, **the reporter is public in the log** (they sign the report, and their points move), and so is anyone who gives a verdict, appeals or votes. **Who was reported, the message and the reason are sealed**: encrypted with a random key that is sealed (libsodium sealed box) to each reader's device key: the owner and admins, the inviters above the reported member, the voters, and the reporter.
+- The record also carries salted hashes of who may judge each level and who may vote, so every device can check a verdict or vote came from the right person without learning who the others are.
+- In the app, points show only to the member themselves and to the owner and admins, and anything about a report (log lines included) shows only on devices that can read it.
+- What leaks to someone reading the raw log with a modified app: who filed a report, when, who acted on it, and how many inviter levels sit above the reported member (the length of the judge list), which hints at how deep they are in the tree.
+- Limits: a judge appointed after the report can't read it (the reporter can appeal past them); the voters are picked when the report is filed; times are the authors' clocks.
+- Reports filed with 0.4.0 still show and can still be dismissed or reopened as before, but they don't move points.
+- **Everyone in a room needs 0.5.0.** A 0.4.0 app ignores the new records, so it would show different points and limits.
+
+**Counters** for the owner and admins in the tree: points, reports received, confirmed and removed per member, confirmed spammers each inviter brought in, reports each member made and how many ended *not spam*, *not spam* verdicts given and how many were overturned, and per-branch totals.
+
+### Room settings
+
+The owner sets **Invites per member** (default 10, 0 = no limit) in the **Rules** sub-tab of the tree tab. The Rules tab also lists the trust points rules in words, for everyone.
 
 ### Upgrading an old shared-words room
 
