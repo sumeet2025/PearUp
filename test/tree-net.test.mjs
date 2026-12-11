@@ -396,7 +396,7 @@ test('a report is announced only to the people who judge it; the reporter alone 
       assert.equal(v.reports.length, 0)
       assert.equal(v.alerts.length, 0)
       assert.ok(!v.log.some((e) => e.t === 'report'))
-      assert.ok(!JSON.stringify(v).includes(R.ipk), p.name + ' never sees the reporter in the tree view')
+      assert.ok(!JSON.stringify({ ...v, ownerInvited: [] }).includes(R.ipk), p.name + ' never sees the reporter in the tree view (the open list of who the owner invited aside)')
     }
   }
   // the judges can read it, including the reporter's name
@@ -529,4 +529,36 @@ test('words of an open personal invite still get in without the link part, and n
   await X.send({ cmd: 'join', nick: 'X', invite: inv2.phrase })
   await until(() => X.events.some((e) => e.ev === 'join-error'), 45000, 'told nobody accepted')
   assert.ok(!X.events.some((e) => e.ev === 'room-opened'), 'no room opened')
+})
+
+test('the owner changes the report settings and keeps every point; members read them but cannot change them', { timeout: 240000 }, async (t) => {
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Rules' })
+  await until(() => O.last('invite-created'), 20000)
+  const room = O.treeRoom()
+  const A = mk('A'); await joinWith(A, O.last('invite-created'))
+  const S = mk('S'); await joinWith(S, await O.invite())
+  // everyone sees who the owner invited; the owner removes a spammer they invited and keeps their points
+  await until(() => A.view()?.ownerInvited?.length === 2, 25000, 'the owner-invited list reached a member')
+  assert.ok(A.view().nodes.find((n) => n.ipk === A.ipk).byOwner)
+  await O.send({ cmd: 'tree-prune', room, target: S.ipk, branch: false, spam: true })
+  await until(() => O.view()?.nodes.find((n) => n.ipk === S.ipk)?.banned, 25000, 'S removed')
+  assert.equal(O.view().points, null, 'no number for the owner')
+  assert.equal(O.view().ownerExempt, true)
+  assert.deepEqual(O.view().ledger, [])
+  // the owner changes the settings; a member's attempt is refused locally and changes nothing
+  await O.send({ cmd: 'tree-rules', room, stake: 8, bonus: 12, votesToSkip: 2, quota: 4 })
+  await until(() => A.view()?.rules.stake === 8 && A.view().rules.quota === 4, 25000, 'the member sees the new settings')
+  assert.equal(A.view().rules.bonus, 12)
+  await A.send({ cmd: 'tree-rules', room, stake: 1 })
+  await sleep(1500)
+  assert.equal(O.view().rules.stake, 8)
+  assert.ok(A.events.some((e) => e.ev === 'toast' && /not allowed/.test(e.text)))
+  // out-of-range values are clamped
+  await O.send({ cmd: 'tree-rules', room, stake: 999, votesToSkip: 0 })
+  await until(() => O.view()?.rules.stake === 50 && O.view().rules.votesToSkip === 1, 25000, 'clamped to the bounds')
+  // reset
+  await O.send({ cmd: 'tree-rules', room, reset: true })
+  await until(() => A.view()?.rules.stake === 5 && A.view().rules.quota === 10, 25000, 'back to the defaults on every device')
 })

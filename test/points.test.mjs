@@ -7,7 +7,7 @@ import { generateInvite, deriveInviteKeys } from '../lib/invite.mjs'
 import {
   makeGenesis, makeInviteNote, makeJoin, makeRecord, evaluateTree, acceptRecord, recordId, treeView,
   canInvite, canReport, autoActions, makeReport, makeLegacyReport, reportActions, reportPanel, pointsOf,
-  flagged, alertsFor, POINTS
+  flagged, alertsFor, POINTS, counters, signRecord
 } from '../lib/tree.mjs'
 
 // O (owner), Adm (admin)
@@ -104,7 +104,7 @@ test('points: a dismissed report costs the stake; appeals climb one level at a t
   rep = w.ev().reports.get(id)
   assert.equal(w.pts(R), 65, '5 + 10 + 20 staked')
   assert.equal(rep.lvl, rep.L, 'now with the owner and admins')
-  assert.equal(treeView(w.ev(R), R.id).reports.find((r) => r.id === id).appealCost, 40)
+  assert.equal(treeView(w.ev(R), R.id).reports.find((r) => r.id === id).appealCost, 30, 'the next appeal would cost 10 + 2 × 10')
   // the admin says "spam": the judges who protected S are overturned, the reporter gets everything back plus 5
   w.rule(Adm, id, 'confirm')
   assert.equal(w.pts(R), 105)
@@ -235,7 +235,7 @@ test('points: the same on every device, whoever can read the reports', () => {
   const vs = treeView(w.ev(S), S.id)
   assert.equal(vs.reports.length, 0)
   assert.ok(!vs.log.some((e) => ['report', 'verdict', 'appeal', 'vote'].includes(e.t)))
-  assert.ok(!JSON.stringify(vs).includes(R.id))
+  assert.ok(!JSON.stringify({ ...vs, ownerInvited: [] }).includes(R.id), 'only the open list of the owner\'s invitees names them')
 })
 
 test('points: the record names the reporter but seals who was reported and why', () => {
@@ -336,4 +336,175 @@ test('points UI: points, verdict / vote / appeal buttons and the rules in words'
   assert.ok(html.includes('id="pol-points"'))
   assert.ok(!html.includes('id="pol-revoke"'), 'the fixed 2 / 5 limits are gone')
   assert.ok(!/id="tv-st-rules"[^>]*hidden|class="tv-st hidden" data-sub="rules"/.test(html), 'everyone can read the rules')
+})
+
+test('owner: never scored, from any source, and shown as the owner with no number', () => {
+  const w = world()
+  const { O, A, Adm, R, S, B } = w.ids
+  // the owner invites a spammer and removes them: the owner keeps every point
+  const sp = w.join(O, 'Spam1')
+  const sp2 = w.join(O, 'Spam2')
+  w.add(O, 'prune', { target: sp.id, branch: false, spam: true, keep: [] })
+  w.add(O, 'prune', { target: sp2.id, branch: false, spam: true, keep: [] })
+  assert.equal(w.pts(O), 100)
+  assert.equal(canInvite(w.ev(), O.id), true)
+  // an admin who does the same is still scored
+  const sp3 = w.join(Adm, 'Spam3')
+  w.add(Adm, 'prune', { target: sp3.id, branch: false, spam: true, keep: [] })
+  assert.equal(w.pts(Adm), 70)
+  // the owner reports: no stake; a lower "spam" overturned by the owner costs nobody on their side
+  const id = w.report(O, S)
+  assert.ok(id)
+  assert.equal(w.pts(O), 100, 'no stake for the owner')
+  w.rule(B, id, 'dismiss')
+  w.rule(A, id, 'dismiss') // not A's level yet: ignored
+  w.appeal(O, id)
+  assert.equal(w.pts(O), 100, 'no appeal fee for the owner')
+  w.rule(Adm, id, 'confirm')
+  assert.equal(w.pts(O), 100, 'no payout either: the owner is not scored at all')
+  w.rule(Adm, id, 'dismiss') // final
+  assert.equal(w.pts(O), 100)
+  assert.ok(w.ev().ledger.every((e) => e.ipk !== O.id), 'nothing in the ledger for the owner')
+  // an admin's final verdict overturned by the owner: the owner is never the one who pays
+  const r2 = w.report(R, S)
+  w.rule(w.owner, r2, 'confirm')
+  w.rule(w.owner, r2, 'dismiss')
+  assert.equal(w.pts(O), 100)
+  // what the owner's own device and others show: no number
+  for (const reader of [O, Adm, R]) {
+    const v = treeView(w.ev(reader), reader.id)
+    assert.equal(v.nodes.find((n) => n.ipk === O.id)?.points ?? null, null)
+  }
+  const mine = treeView(w.ev(O), O.id)
+  assert.equal(mine.points, null)
+  assert.equal(mine.ownerExempt, true)
+  assert.equal(counters(w.ev()).per.get(O.id).points, null)
+  assert.deepEqual(autoActions(w.ev()).filter((a) => a.target === O.id), [])
+})
+
+test('owner invited: every member can see who the owner invited directly', () => {
+  const w = world()
+  const { O, A, X, R, Y1, B } = w.ids
+  w.add(O, 'prune', { target: w.ids.Y3.id, branch: false, spam: false, keep: [] })
+  const invitedByOwner = [w.ids.Adm.id, A.id, X.id, R.id].sort()
+  for (const who of [Y1, B, R, A]) {
+    const v = treeView(w.ev(who), who.id)
+    assert.deepEqual(v.ownerInvited.map((x) => x.ipk).sort(), invitedByOwner, 'the same list for everyone, not only for staff')
+    assert.ok(v.ownerInvited.every((x) => typeof x.nick === 'string'))
+  }
+  // the mark on a person's own row
+  const vr = treeView(w.ev(R), R.id)
+  assert.equal(vr.nodes.find((n) => n.ipk === R.id).byOwner, true)
+  const vy = treeView(w.ev(Y1), Y1.id)
+  assert.equal(vy.nodes.find((n) => n.ipk === Y1.id).byOwner, false)
+  // people who came over from an old room are not "invited"
+  w.add(O, 'adopt', { target: generateIdentity().id, nick: 'Old' })
+  assert.equal(treeView(w.ev(R), R.id).ownerInvited.length, 4)
+})
+
+test('rules: only the owner changes the report settings, within bounds, from that point on', () => {
+  const w = world()
+  const { O, A, R, S, B, Adm, X } = w.ids
+  const rules = () => ({ ...w.ev().rules, quota: w.ev().policy.quota })
+  const all = { stake: 5, bonus: 5, appeal: 10, appealStep: 10, overturned: 15, spammerInvited: 30, noInvites: 50, flag: 20, minReport: 5, voters: 5, votesToSkip: 3, openReports: 5, quota: 10 }
+  assert.deepEqual(rules(), all, 'defaults')
+  // before the change a report stakes 5
+  const id1 = w.report(R, S)
+  assert.equal(w.pts(R), 95)
+  // an admin can't change them; out-of-range values make the record invalid everywhere
+  w.add(Adm, 'rules', { ...all, stake: 20 })
+  assert.equal(rules().stake, 5)
+  assert.equal(acceptRecord(makeRecord(O, w.room, 'rules', { ...all, stake: 51 }, 5), w.room), null)
+  assert.equal(acceptRecord(makeRecord(O, w.room, 'rules', { ...all, votesToSkip: 0 }, 5), w.room), null)
+  assert.equal(acceptRecord(makeRecord(O, w.room, 'rules', { ...all, voters: 11 }, 5), w.room), null)
+  assert.equal(acceptRecord(makeRecord(O, w.room, 'rules', { ...all, flag: 'x' }, 5), w.room), null)
+  assert.equal(acceptRecord(makeRecord(O, w.room, 'rules', { ...all, extra: 1 }, 5), w.room), null, 'unknown fields break the record')
+  // the owner raises the stake and the bonus, and changes the appeal cost
+  w.add(O, 'rules', { ...all, stake: 10, bonus: 20, appeal: 4, appealStep: 3 })
+  assert.equal(rules().stake, 10)
+  assert.equal(w.pts(R), 95, 'points from before the change stay')
+  // the report from before keeps the stake it was filed with; confirming it pays that stake and the new bonus
+  w.rule(B, id1, 'confirm')
+  assert.equal(w.pts(R), 95 + 5 + 20)
+  // a new report stakes 10
+  const id2 = w.report(R, w.ids.Y1)
+  assert.equal(w.pts(R), 120 - 10)
+  // appeals cost 4, then 7
+  const st = w.ev(R)
+  assert.equal(treeView(st, R.id).rules.appeal, 4)
+  w.rule(w.ids.X, id2, 'dismiss') // Y1's inviter
+  w.appeal(R, id2)
+  assert.equal(w.pts(R), 110 - 4)
+  assert.equal(w.ev().reports.get(id2).lvl, 1)
+  // the same on every device, and the same for a device that can't read the reports
+  for (const reader of [O, A, Adm, null]) assert.deepEqual(w.ev(reader).rules, w.ev().rules)
+  const ref = [...w.ev().nodes.values()].map((n) => [n.ipk, n.points]).sort()
+  assert.deepEqual([...w.ev(null).nodes.values()].map((n) => [n.ipk, n.points]).sort(), ref)
+  // reset: a record with the defaults
+  w.add(O, 'rules', all)
+  assert.deepEqual(rules(), all)
+  assert.ok(X)
+})
+
+test('rules: thresholds, penalties and limits follow the owner\'s settings', () => {
+  const w = world()
+  const { O, X, R, S, Y1, Y2, Y3 } = w.ids
+  const all = { stake: 5, bonus: 5, appeal: 10, appealStep: 10, overturned: 15, spammerInvited: 30, noInvites: 50, flag: 20, minReport: 5, voters: 5, votesToSkip: 3, openReports: 5, quota: 10 }
+  // a penalty that is smaller than the default; an undo gives back what was taken then
+  w.add(O, 'rules', { ...all, spammerInvited: 10, noInvites: 95 })
+  const sp = w.join(X, 'Sp')
+  const p = w.add(O, 'prune', { target: sp.id, branch: false, spam: true, keep: [] })
+  assert.equal(w.pts(X), 90)
+  assert.equal(canInvite(w.ev(), X.id), false, 'under the new line of 95')
+  w.add(O, 'rules', { ...all, spammerInvited: 40 })
+  w.add(O, 'unprune', { prune: recordId(p.b) })
+  assert.equal(w.pts(X), 100, 'the 10 that were taken come back, not 40')
+  assert.equal(canInvite(w.ev(), X.id), true, 'and the line is back to 50')
+  // the minimum points to report (never under the stake)
+  w.add(O, 'rules', { ...all, minReport: 98, stake: 1 })
+  const id0 = w.report(R, S)
+  assert.ok(id0)
+  assert.equal(canReport(w.ev(), R.id), true)
+  w.add(O, 'rules', { ...all, minReport: 100, stake: 1 })
+  assert.equal(canReport(w.ev(), R.id), false, 'R has 99')
+  w.report(R, Y1)
+  assert.equal(w.ev().reports.size, 1)
+  // the owner's own reports are not limited
+  assert.equal(canReport(w.ev(), O.id), true)
+  // max open reports
+  w.add(O, 'rules', { ...all, openReports: 1 })
+  assert.equal(canReport(w.ev(), R.id), true)
+  w.report(w.ids.Adm, Y1)
+  w.report(w.ids.Adm, Y2)
+  assert.equal([...w.ev().reports.values()].filter((r) => r.by === w.ids.Adm.id).length, 1, 'one waiting report each')
+  // votes needed to skip, and voters per level
+  w.add(O, 'rules', { ...all, votesToSkip: 1, voters: 2 })
+  const r = makeReport(Y3, w.ev(Y3), { target: S.id }, w.tick())
+  assert.ok(r.b.vl.every((l) => l.length <= 2), 'at most 2 voters named per level')
+  // a (properly signed) report that names more voters than the room allows is ignored everywhere
+  const { v: _v, by: _by, ...rest } = r.b
+  const loud = signRecord(Y3, { ...rest, ts: w.tick(), vl: [[...rest.vl[0], ...['aa', 'bb', 'cc'].map((x) => x.repeat(32))], ...rest.vl.slice(1)] })
+  w.recs.push(loud)
+  assert.equal(w.ev().reports.has(recordId(loud.b)), false)
+  w.recs.push(r)
+  const id = recordId(r.b)
+  const v = [Y1, Y2].find((y) => reportActions(w.ev(y), y.id, w.ev(y).reports.get(id)).vote)
+  if (v) {
+    w.vote(v, id)
+    assert.equal(w.ev().reports.get(id).lvl, 1, 'one full vote is enough now')
+  }
+})
+
+test('rules: the report settings reach the app, with a reset and read-only inputs for members', () => {
+  const ui = readFileSync(new URL('../renderer/tree-ui.js', import.meta.url), 'utf8')
+  const app = readFileSync(new URL('../renderer/app.js', import.meta.url), 'utf8')
+  const room = readFileSync(new URL('../lib/room.mjs', import.meta.url), 'utf8')
+  assert.match(app, /cmd: 'tree-rules'/)
+  assert.match(app, /reset: true/)
+  assert.match(room, /case 'tree-rules'/)
+  assert.match(ui, /RULE_FIELDS/)
+  assert.match(ui, /inp\.disabled = !owner/)
+  assert.match(ui, /Invited by owner/)
+  assert.ok(readFileSync(new URL('../renderer/index.html', import.meta.url), 'utf8').includes('id="pol-reset"'))
+  assert.ok(!readFileSync(new URL('../renderer/index.html', import.meta.url), 'utf8').includes('id="pol-quota"'))
 })

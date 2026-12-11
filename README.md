@@ -472,20 +472,20 @@ Since 0.5.0 a report goes up the invite tree one level at a time, and every memb
 | Filing a report (the stake) | −5 |
 | Your report is confirmed | +5 back, plus 5 |
 | Your report is dismissed for good | the stake is gone |
-| Appeal to the next level | −10, then −20, −40 … (paid back when the report is confirmed) |
+| Appeal to the next level | −10, then −20, −30 … (paid back when the report is confirmed) |
 | A higher level overturns your verdict | −15 |
 | Someone you invited is removed for spam | −30 (back if the owner undoes the removal) |
 | Under 50 | you can't invite |
 | Under 20 | you are flagged for the owner and admins |
 | Under 5 | you can't report |
 
-The owner and admins are scored too, but the limits don't apply to them. The owner can still let one member invite or report whatever their points (*Allow invites anyway*, *Allow reports anyway*). Nobody is removed automatically any more: a flagged member shows up for the owner and admins, who decide.
+These are the defaults. **The owner can change every number** (see *Report settings* below). **The room owner is never scored**: no stake, no appeal fee, no penalty for inviting a spammer, nothing, whatever happens in the room; the app shows the owner as "owner" with no number. Admins are scored like everyone else, but the limits don't apply to them. The owner can still let one member invite or report whatever their points (*Allow invites anyway*, *Allow reports anyway*). Nobody is removed automatically any more: a flagged member shows up for the owner and admins, who decide.
 
 **How a report moves**
 
 1. Any member can **🚩 report** a member (from the tree) or a chat message, if they can cover the 5-point stake. At most 5 of a member's reports can be waiting at once. Only the reporter sees the *Reported as spam* confirmation.
 2. The report goes first to the reported member's **inviter** (level 1). They see it in the tree and in the Reports tab with **Spam** and **Not spam**. *Spam* can also remove the member.
-3. If they say *Not spam*, the reporter can **appeal** one level up the invite chain (the inviter's inviter, and so on), until it reaches **the owner and admins**. Appeals cost 10, then 20, then 40.
+3. If they say *Not spam*, the reporter can **appeal** one level up the invite chain (the inviter's inviter, and so on), until it reaches **the owner and admins**. Appeals cost 10, then 20, then 30 (the first cost plus the same step each time).
 4. When a higher level says *Spam*, the reporter gets every stake back plus 5, and **every judge below who said *Not spam* loses 15**. When the owner or an admin says *Not spam* after a lower *Spam*, the reporter gives the payout back and the judges who said *Spam* lose 15.
 5. The owner and admins can step in at any level, and their verdict is final. The owner can overturn an admin.
 6. **Votes.** A few members at the same depth in the tree as the current level's judge, picked at random from **outside the reported member's branch** (up to 5 per level), can vote to send the report up. Votes count by the voter's points (100 points = 1 vote, at most 1.5); 3 full votes move the report up a level for free. People from the reported branch can't vote, so a spammer can't build a branch that shields other spammers.
@@ -506,7 +506,30 @@ The owner and admins are scored too, but the limits don't apply to them. The own
 
 ### Room settings
 
-The owner sets **Invites per member** (default 10, 0 = no limit) in the **Rules** sub-tab of the tree tab. The Rules tab also lists the trust points rules in words, for everyone.
+### Report settings
+
+In the **Rules** sub-tab everyone can read the report settings and the trust points rules in words; **only the owner can change them**. Members see the same inputs greyed out.
+
+| Setting | Default | Allowed |
+|---|---|---|
+| Report stake | 5 | 0 – 50 |
+| Confirmed bonus | 5 | 0 – 50 |
+| First appeal costs / each further appeal costs more by | 10 / 10 | 0 – 100 each |
+| Overturned judge loses | 15 | 0 – 100 |
+| Inviter of a member removed for spam loses | 30 | 0 – 100 |
+| No invites under | 50 points | 0 – 100 |
+| Flagged under | 20 points | 0 – 100 |
+| Least points needed to report (never below the stake) | 5 | 0 – 100 |
+| Voters per level | 5 | 0 – 10 |
+| Votes needed to skip a level | 3 | 1 – 10 |
+| Most open reports per person | 5 | 1 – 50 |
+| Invites per member (0 = no limit) | 10 | 0 – 1000 |
+
+**Reset to defaults** puts all of them back. A change is a signed `rules` record in the log, from the owner only (anyone else's is ignored on every device). It applies **from that point in the log onward**: points already given or taken stay as they were, a report keeps the stake it was filed with, a payout reversal takes back exactly what was paid, and a spam removal that is undone gives back exactly what it took. Thresholds (no invites, flagged, can't report) are checked against the settings in force at the time, so lowering one lets people through again from then on. A rules record dated earlier than other records is applied in date order, like every record, so it can change what came after its date. Out-of-range values are refused on every device (the app clamps them before signing). 0.4.0's *Room settings* record still reads, but only the invite limit comes from it.
+
+### Who the owner invited
+
+Every member can see which members the owner invited directly: a small **Invited by owner** mark on their row in the tree and a line *Invited by the owner: …* above it. This is the same for everyone, not only for admins, and it names only people the owner invited (not members who came over from an old room). It doesn't show anyone else's branch.
 
 ### Upgrading an old shared-words room
 

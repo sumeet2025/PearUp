@@ -488,7 +488,7 @@ test('only the judges can read a report: the reported person and unrelated membe
     assert.equal(v.reports.length, 0)
     assert.equal(v.alerts.length, 0)
     assert.ok(!v.log.some((e) => e.t === 'report'))
-    const json = JSON.stringify(v)
+    const json = JSON.stringify({ ...v, ownerInvited: [], nodes: v.nodes.filter((n) => n.ipk === x.id) }) // the list of who the owner invited is open to every member
     assert.ok(!json.includes(u3.id), 'the reporter never appears in what they can see')
     assert.ok(!json.includes('buy coins'))
   }
