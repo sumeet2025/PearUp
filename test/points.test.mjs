@@ -23,11 +23,16 @@ function world () {
   let t = 2000
   const tick = () => (t += 10)
   const ids = { O: owner }
-  const join = (inviter, name) => {
-    const me = generateIdentity()
+  const invite = (inviter) => {
     const keys = deriveInviteKeys(generateInvite('standard').phrase)
     const note = makeInviteNote(inviter, room, keys, { ts: tick() })
-    recs.push(note, makeJoin(me, room, note, keys, { nick: name, ts: tick() }))
+    recs.push(note)
+    return { note, keys }
+  }
+  const join = (inviter, name) => {
+    const me = generateIdentity()
+    const { note, keys } = invite(inviter)
+    recs.push(makeJoin(me, room, note, keys, { nick: name, ts: tick() }))
     ids[name] = me
     return me
   }
@@ -61,7 +66,7 @@ function world () {
   const A = join(owner, 'A'); const B = join(A, 'B'); join(B, 'S'); join(A, 'B2')
   const X = join(owner, 'X'); join(X, 'Y1'); join(X, 'Y2'); join(X, 'Y3')
   join(owner, 'R')
-  return { owner, room, recs, ids, join, add, ev, report, rule, vote, appeal, pts, tick }
+  return { owner, room, recs, ids, join, invite, add, ev, report, rule, vote, appeal, pts, tick }
 }
 
 test('points: everyone starts at 100; a report stakes 5, a confirmed one pays it back plus 5', () => {
@@ -406,7 +411,7 @@ test('rules: only the owner changes the report settings, within bounds, from tha
   const w = world()
   const { O, A, R, S, B, Adm, X } = w.ids
   const rules = () => ({ ...w.ev().rules, quota: w.ev().policy.quota })
-  const all = { stake: 5, bonus: 5, appeal: 10, appealStep: 10, overturned: 15, spammerInvited: 30, noInvites: 50, flag: 20, minReport: 5, voters: 5, votesToSkip: 3, openReports: 5, quota: 10 }
+  const all = { stake: 5, bonus: 5, appeal: 10, appealStep: 10, overturned: 15, spammerInvited: 30, noInvites: 50, flag: 20, minReport: 5, voters: 5, votesToSkip: 3, openReports: 5, adminInvites: 0, quota: 10 }
   assert.deepEqual(rules(), all, 'defaults')
   // before the change a report stakes 5
   const id1 = w.report(R, S)
@@ -449,7 +454,7 @@ test('rules: only the owner changes the report settings, within bounds, from tha
 test('rules: thresholds, penalties and limits follow the owner\'s settings', () => {
   const w = world()
   const { O, X, R, S, Y1, Y2, Y3 } = w.ids
-  const all = { stake: 5, bonus: 5, appeal: 10, appealStep: 10, overturned: 15, spammerInvited: 30, noInvites: 50, flag: 20, minReport: 5, voters: 5, votesToSkip: 3, openReports: 5, quota: 10 }
+  const all = { stake: 5, bonus: 5, appeal: 10, appealStep: 10, overturned: 15, spammerInvited: 30, noInvites: 50, flag: 20, minReport: 5, voters: 5, votesToSkip: 3, openReports: 5, adminInvites: 0, quota: 10 }
   // a penalty that is smaller than the default; an undo gives back what was taken then
   w.add(O, 'rules', { ...all, spammerInvited: 10, noInvites: 95 })
   const sp = w.join(X, 'Sp')
@@ -507,4 +512,102 @@ test('rules: the report settings reach the app, with a reset and read-only input
   assert.match(ui, /Invited by owner/)
   assert.ok(readFileSync(new URL('../renderer/index.html', import.meta.url), 'utf8').includes('id="pol-reset"'))
   assert.ok(!readFileSync(new URL('../renderer/index.html', import.meta.url), 'utf8').includes('id="pol-quota"'))
+})
+
+// ---- invite counts and top-ups
+const invitesOf = (w, who) => treeView(w.ev(who), who.id).invitesLeft
+
+test('invites: the count is only the invites a member made themselves, not their branch', () => {
+  const w = world()
+  const { A, B, S } = w.ids // A -> B -> S
+  const before = [A, B].map((x) => invitesOf(w, x))
+  // S invites someone, and B invites two more: A's count does not move
+  w.join(S, 'Deep1')
+  w.join(B, 'Under1'); w.join(B, 'Under2')
+  assert.equal(invitesOf(w, A), before[0], 'what the branch under A did does not use A\'s invites')
+  assert.equal(invitesOf(w, B), before[1] - 2)
+  // an invite that is never used, or is cancelled, still counts (it was made)
+  const k = w.invite(A)
+  w.add(A, 'cancel', { inv: recordId(k.note.b) })
+  assert.equal(invitesOf(w, A), before[0] - 1)
+  assert.equal(treeView(w.ev(), w.ids.O.id).nodes.find((n) => n.ipk === A.id).invitesMade, 3, 'A made 3: B, Under-of-A (B2) and the cancelled one')
+})
+
+test('invites: the owner gives more invites or resets them; every device agrees', () => {
+  const w = world()
+  const { O, A, Adm } = w.ids
+  const left = () => invitesOf(w, A)
+  // A makes every invite they have
+  while (left() > 0) w.invite(A)
+  assert.equal(left(), 0)
+  const notesBefore = w.ev().notes.size
+  w.invite(A)
+  assert.equal(w.ev().notes.size, notesBefore, 'refused at 0')
+  // the owner gives 3 more
+  w.add(O, 'invgive', { target: A.id, n: 3 })
+  assert.equal(left(), 3)
+  assert.equal(treeView(w.ev(), O.id).nodes.find((n) => n.ipk === A.id).extraInvites, 3)
+  w.invite(A)
+  assert.equal(left(), 2)
+  // a member can't give themselves, and an admin can't while the setting is off
+  w.add(A, 'invgive', { target: A.id, n: 50 })
+  w.add(Adm, 'invgive', { target: A.id, n: 50 })
+  assert.equal(left(), 2)
+  // reset: back to the full quota, extras dropped
+  w.add(O, 'invreset', { target: A.id })
+  assert.equal(left(), 10)
+  assert.equal(treeView(w.ev(), O.id).nodes.find((n) => n.ipk === A.id).extraInvites, 0)
+  // the same on every device
+  const ref = invitesOf(w, A)
+  for (const reader of [O, Adm, A, null]) assert.equal(w.ev(reader).nodes.get(A.id).invitesMade, 0)
+  assert.equal(ref, 10)
+  // bounds: 0 and more than 100 are invalid records, and the owner can't be a target
+  assert.equal(acceptRecord(makeRecord(O, w.room, 'invgive', { target: A.id, n: 0 }, 5), w.room), null)
+  assert.equal(acceptRecord(makeRecord(O, w.room, 'invgive', { target: A.id, n: 101 }, 5), w.room), null)
+  w.add(Adm, 'invgive', { target: O.id, n: 5 })
+  w.add(O, 'invgive', { target: O.id, n: 5 })
+  assert.equal(invitesOf(w, O), -1, 'the owner has no limit anyway')
+})
+
+test('invites: admins can give or reset only when the owner allows it, never for themselves or the owner', () => {
+  const w = world()
+  const { O, A, Adm, R } = w.ids
+  const all = { stake: 5, bonus: 5, appeal: 10, appealStep: 10, overturned: 15, spammerInvited: 30, noInvites: 50, flag: 20, minReport: 5, voters: 5, votesToSkip: 3, openReports: 5, adminInvites: 0, quota: 10 }
+  assert.equal(w.ev().rules.adminInvites, 0, 'off by default')
+  assert.equal(treeView(w.ev(Adm), Adm.id).nodes.find((n) => n.ipk === A.id).canGrantInvites, false)
+  assert.equal(treeView(w.ev(O), O.id).nodes.find((n) => n.ipk === A.id).canGrantInvites, true)
+  const base = invitesOf(w, A)
+  w.add(Adm, 'invgive', { target: A.id, n: 5 })
+  assert.equal(invitesOf(w, A), base)
+  // the owner turns it on
+  w.add(O, 'rules', { ...all, adminInvites: 1 })
+  assert.equal(treeView(w.ev(Adm), Adm.id).nodes.find((n) => n.ipk === A.id).canGrantInvites, true)
+  w.add(Adm, 'invgive', { target: A.id, n: 5 })
+  assert.equal(invitesOf(w, A), base + 5)
+  w.invite(A)
+  w.add(Adm, 'invreset', { target: A.id })
+  assert.equal(invitesOf(w, A), 10, 'a reset is the full quota again')
+  // never themselves, never the owner; a plain member never
+  const me = treeView(w.ev(Adm), Adm.id).nodes
+  assert.equal(me.find((n) => n.ipk === Adm.id).canGrantInvites, false)
+  assert.equal(me.find((n) => n.ipk === O.id).canGrantInvites, false)
+  w.add(Adm, 'invgive', { target: Adm.id, n: 5 })
+  w.add(R, 'invgive', { target: A.id, n: 5 })
+  assert.equal(invitesOf(w, A), 10)
+  // turned off again: the actions stop from that point
+  w.add(O, 'rules', all)
+  w.add(Adm, 'invgive', { target: A.id, n: 5 })
+  assert.equal(invitesOf(w, A), 10)
+  assert.equal(acceptRecord(makeRecord(O, w.room, 'rules', { ...all, adminInvites: 2 }, 5), w.room), null)
+})
+
+test('invites UI: Give more invites, Reset invites and the admin setting', () => {
+  const ui = readFileSync(new URL('../renderer/tree-ui.js', import.meta.url), 'utf8')
+  const room = readFileSync(new URL('../lib/room.mjs', import.meta.url), 'utf8')
+  assert.match(ui, /Give more invites \(\+/)
+  assert.match(ui, /Reset invites/)
+  assert.match(ui, /Admins can give more invites/)
+  assert.match(ui, /Invites created by them/)
+  assert.match(room, /case 'tree-invites-give'/)
+  assert.match(room, /case 'tree-invites-reset'/)
 })
