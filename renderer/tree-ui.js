@@ -299,8 +299,10 @@ function renderInspector (R, v, idx, ui) {
   if (n.counts) {
     stats.appendChild(statRow('Reports made / ended "not spam"', `${n.counts.reportsMade} / ${n.counts.falseReports}`, n.counts.falseReports > 0))
     if (n.counts.overturned) stats.appendChild(statRow('Verdicts overturned', String(n.counts.overturned), true))
-    stats.appendChild(statRow('Invites made', n.quota > 0 ? `${n.invitesMade} / ${n.quota}` : `${n.invitesMade}  (no limit)`, false))
+    // invites this member created themselves (used, unused or cancelled); not their invitees' invites
+    stats.appendChild(statRow('Invites created by them', n.quota > 0 ? `${n.invitesMade} / ${n.quota}${n.extraInvites ? `  (${n.extraInvites} extra given)` : ''}` : `${n.invitesMade}  (no limit)`, false))
   }
+  if (n.ipk === v.me && v.invitesLeft >= 0) stats.appendChild(statRow('Invites you have left', String(v.invitesLeft), v.invitesLeft === 0))
   box.appendChild(stats)
   // my own points history
   if (n.ipk === v.me && v.ledger && v.ledger.length) {
@@ -335,6 +337,19 @@ function renderInspector (R, v, idx, ui) {
   }
   if (v.canReport && n.ipk !== v.me && !n.banned && n.role !== 'owner') {
     safe.push(actBtn('⚑ Flag', `Report this member as spam (stakes ${rules.stake || 5} points)`, () => { if (confirm(`Report ${name} as spam?\n\nThis stakes ${rules.stake || 5} of your trust points. If the report is confirmed you get them back plus ${rules.bonus || 5}; if it is dismissed you lose them, but you can appeal.\n\nThe people who invited ${name}, the owner and admins, and a few members outside ${name}'s branch who may vote will see your report. ${name} won't.`)) send({ cmd: 'tree-report', target: n.ipk, reason: 'spam' }) }))
+  }
+  if (n.canGrantInvites && !n.banned) {
+    // more invites for a member who used theirs up, or a fresh start
+    const wrap = el('span', 'tv-give')
+    const num = document.createElement('input')
+    num.type = 'number'; num.min = 1; num.max = 100; num.value = 5; num.className = 'pol-in tv-give-n'
+    num.title = 'How many more invites'
+    const give = actBtn('Give more invites (+5)', 'Let them create more invites, on top of their quota', () => send({ cmd: 'tree-invites-give', target: n.ipk, n: Number(num.value) || 1 }))
+    num.oninput = () => { give.textContent = `Give more invites (+${Math.max(1, Math.min(100, Math.floor(Number(num.value)) || 1))})` }
+    wrap.appendChild(num)
+    wrap.appendChild(give)
+    safe.push(wrap)
+    safe.push(actBtn('Reset invites', 'Set their count of invites made back to 0 and drop any extra invites', () => { if (confirm(`Reset the invites of ${name}? Their count of invites made goes back to 0 and any extra invites are removed.`)) send({ cmd: 'tree-invites-reset', target: n.ipk }) }))
   }
   if (owner) {
     for (const p of n.removedBy) if (p.target === n.ipk) safe.push(actBtn('Undo removal', 'Let them (and anyone removed with them) back in', () => send({ cmd: 'tree-unprune', prune: p.prune })))
@@ -460,7 +475,8 @@ const RULE_FIELDS = [
   ['voters', 'Voters per level', 'Peers from outside the branch who may vote on a report'],
   ['votesToSkip', 'Votes needed to skip a level', 'Votes count by points: 100 points is one vote'],
   ['openReports', 'Most open reports per person', 'Reports one member can have waiting at once'],
-  ['quota', 'Invites per member (0 = no limit)', 'The owner and admins have no limit']
+  ['quota', 'Invites per member (0 = no limit)', 'Invites each member may create in all (used, unused or cancelled); the owner and admins have no limit'],
+  ['adminInvites', 'Admins can give more invites', 'Off: only you can give more invites or reset them. On: admins can too, but not to themselves or the owner']
 ]
 
 function renderRuleFields (v, owner) {
@@ -469,8 +485,8 @@ function renderRuleFields (v, owner) {
     for (const [key, label, hint] of RULE_FIELDS) {
       const lab = el('label', '', label)
       const inp = document.createElement('input')
-      inp.type = 'number'
-      inp.className = 'pol-in'
+      inp.type = key === 'adminInvites' ? 'checkbox' : 'number'
+      inp.className = key === 'adminInvites' ? 'pol-check' : 'pol-in'
       inp.dataset.rule = key
       inp.title = hint
       lab.appendChild(inp)
@@ -484,7 +500,8 @@ function renderRuleFields (v, owner) {
     if (b) { inp.min = b[0]; inp.max = b[1] }
     inp.disabled = !owner // read-only for everyone but the owner
     inp.readOnly = !owner
-    if (document.activeElement !== inp) inp.value = v.rules[k]
+    if (inp.type === 'checkbox') inp.checked = v.rules[k] === 1
+    else if (document.activeElement !== inp) inp.value = v.rules[k]
   }
 }
 
@@ -508,13 +525,14 @@ function gname (g) {
 
 /* -------------------------------------------------------------------- log */
 function renderLogPane (v) {
-  const words = { genesis: 'created the room', invite: 'made an invite', cancel: 'cancelled an invite', join: 'joined', adopt: 'moved over from the old room', role: 'changed a role', rights: 'changed invite rights', prune: 'removed', unprune: 'undid a removal', report: 'reported', dismiss: 'dismissed a report', reopen: 'reopened a report', verdict: 'decided a report on', appeal: 'appealed a report on', vote: 'voted on a report on', override: 'undid an automatic action', policy: 'changed the room settings' }
+  const words = { genesis: 'created the room', invite: 'made an invite', cancel: 'cancelled an invite', join: 'joined', adopt: 'moved over from the old room', role: 'changed a role', rights: 'changed invite rights', prune: 'removed', unprune: 'undid a removal', invgive: 'gave more invites to', invreset: 'reset the invites of', report: 'reported', dismiss: 'dismissed a report', reopen: 'reopened a report', verdict: 'decided a report on', appeal: 'appealed a report on', vote: 'voted on a report on', override: 'undid an automatic action', policy: 'changed the room settings' }
   const lu = $('tree-log')
   lu.innerHTML = ''
   for (const e of v.log.slice(-60).reverse()) {
     let t = e.t === 'adopt' ? `${treeNick(v, e.target)} ${words.adopt}` : `${treeNick(v, e.by)} ${words[e.t] || e.t}${e.target && e.t !== 'adopt' ? ' ' + treeNick(v, e.target) : ''}`
     if (e.t === 'invite' && e.group) t = `${treeNick(v, e.by)} made ${gname(e.group)} (${e.group.limit > 0 ? 'up to ' + e.group.limit + ' people' : 'no limit'})`
     if (e.t === 'join' && e.group) t = `${treeNick(v, e.by)} joined via ${e.group.label ? gname(e.group) : treeNick(v, e.group.by) + "'s group link"}`
+    if (e.t === 'invgive') t = `${treeNick(v, e.by)} gave ${treeNick(v, e.target)} ${e.n} more invite${e.n === 1 ? '' : 's'}`
     if (e.t === 'verdict') t = `${treeNick(v, e.by)} said ${e.v === 'confirm' ? 'spam' : 'not spam'} on a report${e.target ? ' about ' + treeNick(v, e.target) : ''}`
     lu.appendChild(el('li', '', `${new Date(e.ts).toLocaleString()} · ${t}`))
   }

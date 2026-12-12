@@ -973,7 +973,7 @@ function groupRoomHint () {
 // the owner's report settings: every input in the Rules tab carries its setting name in data-rule
 function savePolicy () {
   const f = { cmd: 'tree-rules' }
-  for (const inp of document.querySelectorAll('#pol-fields input[data-rule]')) f[inp.dataset.rule] = Number(inp.value)
+  for (const inp of document.querySelectorAll('#pol-fields input[data-rule]')) f[inp.dataset.rule] = inp.type === 'checkbox' ? (inp.checked ? 1 : 0) : Number(inp.value)
   send(f)
 }
 

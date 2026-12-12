@@ -74,7 +74,7 @@ Automated tests and two Electron windows on a Linux local testnet; Sumeet also r
 - [x] macOS, Linux, and Windows desktop (same Electron codebase). Holepunch/Hyperswarm/Bare run on all three, so a Windows player can join the same room as a Mac player
 - [x] **Personal invites and an invite tree** (0.4.0): any member invites with their own one-time words, a signed who-invited-whom tree, admins, branch removal with a key change, spam reports with alerts and counters, and automatic owner rules — see [Invite tree rooms](#invite-tree-rooms-040)
 - [x] **Trust points and report appeals** (0.5.0, not released yet): reports stake points and climb the invite tree one level at a time, peers outside the branch can vote, and the fixed spam limits are replaced by points — see [Spam reports and trust points](#spam-reports-and-trust-points)
-- [x] `npm test` (188 tests) and an offline local-DHT flow (`npm run testnet`)
+- [x] `npm test` (194 tests) and an offline local-DHT flow (`npm run testnet`)
 
 ### What's on the way next
 
@@ -524,8 +524,20 @@ In the **Rules** sub-tab everyone can read the report settings and the trust poi
 | Votes needed to skip a level | 3 | 1 – 10 |
 | Most open reports per person | 5 | 1 – 50 |
 | Invites per member (0 = no limit) | 10 | 0 – 1000 |
+| Admins can give more invites (checkbox) | off | off / on |
 
 **Reset to defaults** puts all of them back. A change is a signed `rules` record in the log, from the owner only (anyone else's is ignored on every device). It applies **from that point in the log onward**: points already given or taken stay as they were, a report keeps the stake it was filed with, a payout reversal takes back exactly what was paid, and a spam removal that is undone gives back exactly what it took. Thresholds (no invites, flagged, can't report) are checked against the settings in force at the time, so lowering one lets people through again from then on. A rules record dated earlier than other records is applied in date order, like every record, so it can change what came after its date. Out-of-range values are refused on every device (the app clamps them before signing). 0.4.0's *Room settings* record still reads, but only the invite limit comes from it.
+
+### Invites: what the count means, and giving more
+
+A member's **invites made** (shown in their card as *Invites created by them*, for example `3 / 10`) counts **only the invites that member created themselves**, whether the invite was used, never used or cancelled. It does **not** count the branch below them: when someone they invited invites another person, that uses the invitee's invites, not theirs. The member sees their own number as *Invites you have left*. An invite that is cancelled still counts, because it was made; the owner can give invites back (below). The owner and admins have no limit.
+
+On a member's card the owner sees two actions:
+
+- **Give more invites (+N)** (N from 1 to 100, set next to the button) adds N invites on top of the quota for that member. Extras add up to at most 1000.
+- **Reset invites** sets their count of invites made back to 0 and drops any extra invites, so they have the full quota again.
+
+Each one is a signed record in the log (`invgive`, `invreset`) and shows in the log list, and every device applies it the same way, in the usual date order. The owner can use them on any active member except themselves (they have no limit anyway). The owner setting **Admins can give more invites** (Rules tab, **off** by default) lets admins use both actions as well, with the same limit: never on themselves and never on the owner. Admins' records are ignored while the setting is off, and when it is switched off again they stop counting from that point on.
 
 ### Who the owner invited
 

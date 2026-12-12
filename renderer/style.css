@@ -302,6 +302,9 @@ html, body {
 .tree-counts { font-size: 0.72rem; color: #fbbf24; margin-top: 0.1rem; }
 .tree-acts { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.2rem; }
 .badge-owner-inv { background: rgba(251, 191, 36, 0.12); color: #fcd34d; }
+.pol-check { margin-top: 0.3rem; }
+.tv-give { display: inline-flex; gap: 0.3rem; align-items: center; }
+.tv-give-n { width: 3.5rem; margin: 0; padding: 0.15rem 0.3rem; }
 .tv-hint { display: block; font-size: 0.68rem; color: #64748b; margin-top: 0.15rem; }
 .tv-owner-inv { padding-top: 0; color: #cbd5e1; }
 .badge-admin { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; }
