@@ -562,3 +562,41 @@ test('the owner changes the report settings and keeps every point; members read 
   await O.send({ cmd: 'tree-rules', room, reset: true })
   await until(() => A.view()?.rules.stake === 5 && A.view().rules.quota === 10, 25000, 'back to the defaults on every device')
 })
+
+test('a joiner admitted by one member does not trigger a "refused" warning on the other members that served the same invite', { timeout: 240000 }, async (t) => {
+  const { default: Hyperswarm } = await import('hyperswarm')
+  const { deriveInviteKeys } = await import('../lib/invite.mjs')
+  const { makeProof } = await import('../lib/auth.mjs')
+  const { testnet, mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'Late' })
+  await until(() => O.last('invite-created'), 20000)
+  const A = mk('A'); await joinWith(A, O.last('invite-created'))
+  await until(() => A.sees(O) && O.sees(A), 25000)
+  // O makes an invite; A also serves it (every member can be the gate)
+  const inv = await O.invite()
+  await sleep(3000) // the invite reaches A
+  const keys = deriveInviteKeys(inv.phrase)
+  // a late joiner: it has connections open to both gates, but sends its proof only after the invite was used
+  const sockets = []
+  const raw = new Hyperswarm({ bootstrap: testnet.bootstrap })
+  t.after(async () => { await raw.destroy().catch(() => {}) })
+  raw.on('connection', (socket) => { socket.on('error', () => {}); sockets.push(socket) })
+  raw.join(keys.topic, { client: true, server: false })
+  await until(() => sockets.length >= 2, 30000, 'connected to both gates')
+  const B = mk('B'); await joinWith(B, inv)
+  await until(() => O.view().nodes.some((n) => n.ipk === B.ipk), 25000, 'B joined')
+  await sleep(4000) // the join reaches A
+  const before = new Map([O, A].map((p) => [p, p.events.length]))
+  for (const s of sockets) s.write(JSON.stringify({ ch: 'auth', t: 'proof', proof: makeProof(keys.secret, s.handshakeHash, s.publicKey) }) + '\n')
+  await sleep(2500)
+  for (const p of [O, A]) assert.deepEqual(p.events.slice(before.get(p)).filter((e) => e.ev === 'security'), [], p.name + ' got no security warning for a late joiner of a used invite')
+  // a device that does not know any invite is still reported
+  const inv2 = await O.invite()
+  const keys2 = deriveInviteKeys(inv2.phrase)
+  const stranger2 = new Hyperswarm({ bootstrap: testnet.bootstrap })
+  t.after(async () => { await stranger2.destroy().catch(() => {}) })
+  stranger2.on('connection', (socket) => { socket.on('error', () => {}); socket.write(JSON.stringify({ ch: 'auth', t: 'proof', proof: makeProof(Buffer.alloc(32, 7), socket.handshakeHash, socket.publicKey) }) + '\n') })
+  stranger2.join(keys2.topic, { client: true, server: false })
+  await until(() => O.events.some((e) => e.ev === 'security' && e.kind === 'wrong-secret'), 30000, 'a real wrong secret is still shown')
+})
