@@ -682,3 +682,45 @@ test('bogus signed tree records are rejected on ingest and cannot fill MAX_RECOR
   const B = mk('B'); await joinWith(B, inv2)
   await until(() => O.view()?.nodes.some((n) => n.ipk === B.ipk) && A.sees(B), 25000, 'B still joins after DoS attempt')
 })
+
+test('delta sync + pacing syncs a large log (>12 large chunks) without tripping the rate limiter', { timeout: 240000 }, async (t) => {
+  const { makeInviteNote, logHeads, recordId } = await import('../lib/tree.mjs')
+  const { generateInvite, deriveInviteKeys } = await import('../lib/invite.mjs')
+  const { mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'LargeSync' })
+  await until(() => O.last('invite-created'), 20000)
+  const A = mk('A'); await joinWith(A, O.last('invite-created'))
+  await until(() => O.view()?.nodes.some((n) => n.ipk === A.ipk) && O.last('tree-save') && A.last('tree-save'), 25000, 'A joined')
+  await sleep(500)
+
+  // Save A's tree, disconnect A, then grow O's log with 1600 group invites (~600 KiB, >15 chunks > RATE_BURST) (14+ chunks > RATE_BURST)
+  const savedA = A.last('tree-save').tree
+  const room = savedA.room
+  await A.send({ cmd: 'leave', room })
+  await until(() => A.last('room-closed'), 15000, 'A left')
+
+  const savedO = O.last('tree-save').tree
+  await O.send({ cmd: 'leave', room })
+  await until(() => O.last('room-closed'), 15000, 'O left')
+
+  const recs = [...savedO.records]
+  let ts = Date.now() - 600000
+  for (let i = 0; i < 1600; i++) {
+    const keys = deriveInviteKeys(generateInvite('standard').phrase)
+    const note = makeInviteNote(O.identity, room, keys, { kind: 'group', label: 'group-sync-test-' + String(i).padStart(4, '0') + '-' + 'x'.repeat(30), ts: ts + i * 100, p: logHeads(recs, room) })
+    recs.push(note)
+  }
+  const bigTreeO = { ...savedO, records: recs }
+  await O.send({ cmd: 'join', tree: bigTreeO, nick: 'Owner', owner: true, ownerKey: O.ipk })
+  await until(() => O.view()?.recordCount === recs.length, 25000, 'O reopened with big log')
+
+  // Reopen A with its small log: delta sync + pacing transfers all 1600 missing records with 0 flood warnings
+  const secBeforeO = O.events.filter((e) => e.ev === 'security').length
+  const secBeforeA = A.events.filter((e) => e.ev === 'security').length
+  await A.send({ cmd: 'join', tree: savedA, nick: 'A', ownerKey: O.ipk })
+  await until(() => A.last('tree-save')?.tree.records.length === recs.length, 60000, 'A synced all 1600 missing records')
+
+  assert.equal(O.events.filter((e) => e.ev === 'security').length, secBeforeO, 'O got no flood/security warning')
+  assert.equal(A.events.filter((e) => e.ev === 'security').length, secBeforeA, 'A got no flood/security warning')
+})
