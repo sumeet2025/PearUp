@@ -712,9 +712,11 @@ test('security #16: old v4 reports in existing logs keep their v4 scoring so nob
   const hashOf = (domain, n, ipk, salt) => b4a.toString(crypto.hash(b4a.from(domain + '|' + n + '|' + ipk + '|' + salt)), 'hex')
   const rand = (n) => b4a.toString(crypto.randomBytes(n), 'hex')
   const w = world()
-  const { R, B } = w.ids
+  const { O, R, B } = w.ids
+  // Simulate an existing v4 room by replacing genesis with its v: 4 equivalent
+  const g5 = w.recs[0]
+  w.recs[0] = makeRecord(O, w.room, 'genesis', { v: 4, nonce: g5.b.nonce, nick: g5.b.nick }, g5.b.ts)
   const n = rand(16), sB = rand(16)
-  // Construct a historical v: 4 report record
   const v4Rep = makeRecord(R, w.room, 'report', {
     v: 4, n, c: Buffer.from('x'.repeat(48)).toString('base64'),
     sl: [], jl: [hashOf('pearup/v4/judge', n, B.id, sB)], vl: [[]],
