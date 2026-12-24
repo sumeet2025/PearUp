@@ -272,3 +272,16 @@ test('kick and rotate: members move to the new words automatically, the banned i
   assert.deepEqual(mNew.bans.list.bans.map((b) => b.ipk), [V.identity.id])
   assert.equal(mNew.bans.list.room, mNew.room, 'the ban list is re-signed for the new room')
 })
+
+test('wire envelope signatures: valid passes, tampering or wrong room/key fails', async () => {
+  const { signWire, verifyWire } = await import('../lib/identity.mjs')
+  const a = generateIdentity()
+  const b = generateIdentity()
+  const msg = { ch: 'chat', t: 'msg', from: 'app-a', nick: 'Ada', text: 'hello', ts: 1234, uid: 'u1' }
+  const sig = signWire(a, 'room-1', msg)
+  assert.equal(verifyWire(a.id, sig, 'room-1', { ...msg, wipk: a.id, wsig: sig }), true)
+  assert.equal(verifyWire(b.id, sig, 'room-1', msg), false, 'wrong identity key')
+  assert.equal(verifyWire(a.id, sig, 'room-2', msg), false, 'wrong room id')
+  assert.equal(verifyWire(a.id, sig, 'room-1', { ...msg, text: 'tampered' }), false, 'tampered body')
+  assert.equal(verifyWire(a.id, sig, 'room-1', { ...msg, from: 'app-b' }), false, 'tampered sender')
+})
