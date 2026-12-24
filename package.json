@@ -2,7 +2,7 @@
   "name": "pearup",
   "productName": "PearUp",
   "version": "0.4.0",
-  "description": "P2P rooms with chat, calls and games — no server. Private word invites, Pear Runtime + Electron + Hyperswarm.",
+  "description": "P2P rooms with chat, calls and games \u2014 no server. Private word invites, Pear Runtime + Electron + Hyperswarm.",
   "license": "MIT",
   "author": "Sumeet (https://github.com/sumeet2025)",
   "main": "electron/main.js",
@@ -14,11 +14,12 @@
     "start:3": "electron . --no-updates --storage ./.instances/3",
     "start:4": "electron . --no-updates --storage ./.instances/4",
     "test": "node --test \"test/*.test.mjs\"",
+    "build:css": "tailwindcss -i ./renderer/tailwind.in.css -o ./renderer/tailwind.css --minify",
     "testnet": "node scripts/testnet.mjs",
-    "dist": "node ./node_modules/electron-builder/cli.js --publish never",
-    "dist:linux": "node ./node_modules/electron-builder/cli.js --linux --publish never",
-    "dist:win": "node ./node_modules/electron-builder/cli.js --win --publish never",
-    "dist:mac": "node ./node_modules/electron-builder/cli.js --mac --publish never",
+    "dist": "npm run build:css && node ./node_modules/electron-builder/cli.js --publish never",
+    "dist:linux": "npm run build:css && node ./node_modules/electron-builder/cli.js --linux --publish never",
+    "dist:win": "npm run build:css && node ./node_modules/electron-builder/cli.js --win --publish never",
+    "dist:mac": "npm run build:css && node ./node_modules/electron-builder/cli.js --mac --publish never",
     "smoke": "node scripts/smoke.mjs",
     "multi": "node scripts/multi.js"
   },
@@ -36,7 +37,8 @@
   "devDependencies": {
     "electron": "^45.6.0",
     "electron-builder": "^26.18.0",
-    "hyperdht": "^6.37.0"
+    "hyperdht": "^6.37.0",
+    "tailwindcss": "^3.4.19"
   },
   "homepage": "https://github.com/sumeet2025/PearUp",
   "repository": {

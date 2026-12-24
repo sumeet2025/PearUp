@@ -626,3 +626,59 @@ test('the owner gives a member more invites and resets them; the member sees the
   await until(() => A.view()?.invitesLeft === 1, 25000, 'back to the quota of 1')
   assert.equal(O.view().nodes.find((n) => n.ipk === A.ipk).invitesMade, 0)
 })
+
+test('bogus signed tree records are rejected on ingest and cannot fill MAX_RECORDS', { timeout: 240000 }, async (t) => {
+  const { default: Hyperswarm } = await import('hyperswarm')
+  const { makeProof } = await import('../lib/auth.mjs')
+  const { signHello } = await import('../lib/identity.mjs')
+  const { roomKeys, makeRecord } = await import('../lib/tree.mjs')
+  const { testnet, mk } = await world(t)
+  const O = mk('Owner')
+  await O.send({ cmd: 'create', type: 'tree', nick: 'Owner', name: 'DoSCheck' })
+  await until(() => O.last('invite-created'), 20000)
+  const A = mk('A'); await joinWith(A, O.last('invite-created'))
+  await until(() => O.view()?.nodes.some((n) => n.ipk === A.ipk) && O.last('tree-save') && A.last('tree-save'), 25000, 'A joined')
+  await sleep(1000)
+
+  const savedBefore = O.last('tree-save').tree
+  const room = savedBefore.room
+  const countBefore = savedBefore.records.length
+  const rk = roomKeys(savedBefore.key)
+
+  // A rogue peer with the room key blasts 2,100 signed but invalid records (throwaway keys + unauthorized member records)
+  const rogue = new Hyperswarm({ bootstrap: testnet.bootstrap })
+  t.after(async () => { await rogue.destroy().catch(() => {}) })
+  const rogueId = generateIdentity()
+  let sent = false
+  rogue.on('connection', (socket) => {
+    socket.on('error', () => {})
+    if (sent) return
+    sent = true
+    const appId = 'rogue1234567'
+    socket.write(JSON.stringify({ ch: 'auth', t: 'proof', proof: makeProof(rk.secret, socket.handshakeHash, socket.publicKey) }) + '\n')
+    socket.write(JSON.stringify({ ch: 'sys', t: 'hello', id: appId, nick: 'Rogue', ipk: rogueId.id, isig: signHello(rogueId, socket.handshakeHash, socket.publicKey, socket.remotePublicKey, appId) }) + '\n')
+    const junk = []
+    const now = Date.now()
+    for (let i = 0; i < 2100; i++) {
+      const k = i % 2 === 0 ? generateIdentity() : A.identity
+      junk.push(i % 2 === 0
+        ? makeRecord(k, room, 'cancel', { inv: i.toString(16).padStart(32, '0') }, now - 5000 + (i % 1000))
+        : makeRecord(k, room, 'role', { target: A.ipk, role: 'admin' }, now - 5000 + i)
+      )
+    }
+    for (let i = 0; i < junk.length; i += 40) {
+      socket.write(JSON.stringify({ ch: 'tree', t: 'recs', uid: 'junk-' + i, recs: junk.slice(i, i + 40) }) + '\n')
+    }
+  })
+  rogue.join(rk.topic, { client: true, server: false })
+  await until(() => sent, 25000, 'rogue connected and sent junk')
+  await sleep(3000)
+
+  assert.equal(O.last('tree-save').tree.records.length, countBefore, 'owner stored none of the invalid records')
+  assert.equal(A.last('tree-save').tree.records.length, countBefore, 'member received none of the invalid records')
+
+  // The log is still open: a real invite and join succeed
+  const inv2 = await O.invite()
+  const B = mk('B'); await joinWith(B, inv2)
+  await until(() => O.view()?.nodes.some((n) => n.ipk === B.ipk) && A.sees(B), 25000, 'B still joins after DoS attempt')
+})
