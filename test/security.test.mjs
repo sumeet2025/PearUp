@@ -214,3 +214,65 @@ test('a member cannot claim another device identity, and cannot skip the identit
   assert.ok(skipper.closed)
   assert.ok(!a.events.some((e) => e.ev === 'chat' && e.text === 'no identity'))
 })
+
+test('rogue member cannot spoof chat, leaving, call signal, or quiz end as another peer', { timeout: 60000 }, async (t) => {
+  const { signWire } = await import('../lib/identity.mjs')
+  const testnet = await startTestnet()
+  t.after(() => testnet.destroy())
+  const { a, b, invite } = await joinedPair(testnet)
+  t.after(() => Promise.all([a.room.destroy(), b.room.destroy()]))
+  const graceId = b.room.selfId
+  const adaId = a.room.selfId
+  const roomId = [...a.events].reverse().find((e) => e.ev === 'status' && e.id).id
+
+  // Start a Blitz Quiz hosted by Grace so we can test spoofed game/end
+  await b.room.command({ cmd: 'game-start' })
+  await a.waitFor((e) => e.ev === 'game' && e.state && e.state.phase === 'waiting', 15000, 'quiz started')
+  const gameId = [...a.events].reverse().find((e) => e.ev === 'game').state.id
+
+  // A third authenticated member (Mallory) joins with a raw swarm, authenticates to both Ada and Grace,
+  // and tries to impersonate Grace on the wire.
+  const mallory = generateIdentity()
+  const keys = deriveInviteKeys(invite)
+  const rogue = new Hyperswarm({ bootstrap: testnet.bootstrap })
+  t.after(() => rogue.destroy())
+  const malloryAppId = 'bbbbbbbbbbbbbbbb'
+  const sockets = []
+  rogue.on('connection', (socket) => {
+    socket.on('error', () => {})
+    sockets.push(socket)
+    const send = (obj) => !socket.destroyed && socket.write(JSON.stringify(obj) + '\n')
+    send({ ch: 'auth', t: 'proof', proof: makeProof(keys.secret, socket.handshakeHash, socket.publicKey) })
+    send({
+      ch: 'sys', t: 'hello', id: malloryAppId, nick: 'Mallory', wsig: 1,
+      ipk: mallory.id, isig: signHello(mallory, socket.handshakeHash, socket.publicKey, socket.remotePublicKey, malloryAppId)
+    })
+  })
+  rogue.join(keys.topic, { client: true, server: false })
+  await a.waitFor((e) => e.ev === 'peers' && e.peers.some((p) => p.nick === 'Mallory'), 20000, 'Ada sees Mallory')
+
+  const broadcast = (obj) => {
+    const line = JSON.stringify(obj) + '\n'
+    for (const s of sockets) if (!s.destroyed) s.write(line)
+  }
+  // 1. Spoofed chat (unsigned, and signed with Mallory's own key)
+  broadcast({ ch: 'chat', t: 'msg', from: graceId, nick: 'Grace', text: 'spoofed-unsigned', ts: Date.now(), uid: 'sp1' })
+  const spoofChat = { ch: 'chat', t: 'msg', from: graceId, nick: 'Grace', text: 'spoofed-signed', ts: Date.now(), uid: 'sp2' }
+  broadcast({ ...spoofChat, wipk: mallory.id, wsig: signWire(mallory, roomId, spoofChat) })
+  // 2. Spoofed sys/leaving
+  broadcast({ ch: 'sys', t: 'leaving', from: graceId, ts: Date.now(), uid: 'sp3' })
+  // 3. Spoofed call/signal
+  broadcast({ ch: 'call', t: 'signal', from: graceId, to: adaId, data: { type: 'offer', sdp: 'fake' }, uid: 'sp4' })
+  // 4. Spoofed game/end
+  broadcast({ ch: 'game', t: 'end', gameId, from: graceId, reason: 'spoofed', uid: 'sp5' })
+
+  await sleep(1500)
+  assert.ok(!a.events.some((e) => e.ev === 'chat' && /spoofed/.test(e.text)), 'spoofed chat was dropped')
+  assert.ok(!a.events.some((e) => e.ev === 'signal' && e.data?.sdp === 'fake'), 'spoofed call signal was dropped')
+  assert.ok([...a.events].reverse().find((e) => e.ev === 'peers').peers.some((p) => p.id === graceId && p.online), 'Grace was not dropped by spoofed sys/leaving')
+  assert.notEqual([...a.events].reverse().find((e) => e.ev === 'game').state.phase, 'aborted', 'quiz was not aborted by spoofed game/end')
+
+  // Real chat from Grace still gets through
+  await b.room.command({ cmd: 'chat', text: 'really grace' })
+  await a.waitFor((e) => e.ev === 'chat' && e.text === 'really grace', 10000, 'real signed chat arrives')
+})
