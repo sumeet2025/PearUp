@@ -294,7 +294,7 @@ function setupAbout () {
     applicationName: 'PearUp',
     applicationVersion: pkg.version,
     version: gitCommit() || pkg.version,
-    copyright: '© Sumeet  ·  Apache-2.0',
+    copyright: '© Sumeet  ·  MIT',
     authors: [author.name + ' (' + author.githubUrl.replace('https://', '') + ')'],
     website: author.repoUrl,
     credits: 'P2P rooms with chat, calls and games. No server.\nNostr: ' + author.npub + '\n' + author.primalDisplay + '  ·  ' + author.lightning
