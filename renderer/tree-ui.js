@@ -170,9 +170,11 @@ function pointsReportRow (v, r, idx, { withTarget = true } = {}) {
   const mine = r.by === v.me
   const li = el('li', 'report-row' + (r.status !== 'open' || removed ? ' done' : ''))
   const by = mine ? 'You' : treeNick(v, r.by)
-  const who = withTarget
-    ? `🚩 ${by} reported ${treeNick(v, r.target)}${r.text ? `: "${r.text}"` : ''}`
-    : `🚩 ${by}${r.text ? `: "${r.text}"` : ' reported them'}`
+  const who = r.unreadable
+    ? `🚩 ${by} filed a malformed report (staff cannot open it)`
+    : withTarget
+      ? `🚩 ${by} reported ${treeNick(v, r.target)}${r.text ? `: "${r.text}"` : ''}`
+      : `🚩 ${by}${r.text ? `: "${r.text}"` : ' reported them'}`
   li.appendChild(el('div', '', who))
   const bits = []
   if (r.status === 'open') {
@@ -180,7 +182,7 @@ function pointsReportRow (v, r, idx, { withTarget = true } = {}) {
     if (r.votes) bits.push(`votes ${r.voteWeight} / ${v.rules ? v.rules.votesToSkip : 3}`)
   } else if (r.status === 'confirmed') {
     bits.push(`spam${r.final ? ' (final)' : ''}`)
-    if (mine) bits.push(`you got ${r.stakes + (v.rules ? v.rules.bonus : 5)} points back`)
+    if (mine) bits.push(`you got ${r.paidOut != null ? r.paidOut : r.stakes} points back`)
   } else {
     bits.push(`not spam${r.final ? ' (final)' : ''}`)
     if (mine) bits.push(r.final ? `you lost ${r.stakes} points` : `${r.stakes} points staked`)
@@ -189,11 +191,21 @@ function pointsReportRow (v, r, idx, { withTarget = true } = {}) {
   if (r.role === 'v') bits.push('you may vote')
   li.appendChild(el('div', 'tree-meta', bits.join(' · ')))
   if (r.steps.length) li.appendChild(el('div', 'tree-meta', r.steps.map((x) => stepText(v, x)).join(' → ')))
+  if (r.unreadable) {
+    li.appendChild(el('div', 'tree-meta', '⚠ Staff cannot open this report (the reporter omitted staff keys). Mark it Not spam to dismiss it and take their stake.'))
+  }
+  if (r.bogusJudges && r.bogusJudges.length) {
+    const names = r.bogusJudges.map((j) => treeNick(v, j)).join(', ')
+    li.appendChild(el('div', 'tree-meta', `⚠ Warning: ${names} ruled on this report but did not invite ${treeNick(v, r.target)}. Confirming or overturning them may be a framing attempt.`))
+  }
   const acts = el('div', 'tv-acts')
   if (r.canRule) {
     const name = treeNick(v, r.target)
-    if (r.status !== 'confirmed') {
-      acts.appendChild(actBtn('Spam', 'The report is right. The reporter gets their points back plus a bonus; anyone who said "not spam" before loses points.', () => {
+    const staffView = v.myRole === 'owner' || v.myRole === 'admin'
+    if (!r.unreadable && (r.status !== 'confirmed' || (staffView && !r.final))) {
+      acts.appendChild(actBtn(r.status === 'confirmed' ? 'Confirm spam (+bonus)' : 'Spam', staffView
+        ? 'The report is right. The reporter gets their points back plus a bonus; anyone who said "not spam" before loses points.'
+        : 'The report is right. The reporter gets their stake back (staff can confirm later for the bonus).', () => {
         const remove = !!(target && target.canAct && !removed && confirm(`Also remove ${name} from the room?`))
         send({ cmd: 'tree-verdict', report: r.id, vd: 'confirm', remove })
       }, true))

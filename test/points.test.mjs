@@ -78,10 +78,13 @@ test('points: everyone starts at 100; a report stakes 5, a confirmed one pays it
   assert.equal(w.pts(R), 95)
   assert.equal(w.ev(B).reports.get(id).lvl, 0, 'starts with the closest inviter')
   w.rule(B, id, 'confirm')
-  assert.equal(w.pts(R), 105)
+  assert.equal(w.pts(R), 100, 'lower-level confirm refunds stake only (net 0)')
   assert.equal(w.ev().reports.get(id).status, 'confirmed')
   // a second "spam" from the same level changes nothing
   w.rule(B, id, 'confirm')
+  assert.equal(w.pts(R), 100)
+  // staff confirmation pays the +5 bonus
+  w.rule(w.ids.Adm, id, 'confirm')
   assert.equal(w.pts(R), 105)
 })
 
@@ -127,7 +130,7 @@ test('points: the owner can overturn an admin; a staff "not spam" takes a lower 
   const { R, S, B, Adm } = w.ids
   const id = w.report(R, S)
   w.rule(B, id, 'confirm')
-  assert.equal(w.pts(R), 105)
+  assert.equal(w.pts(R), 100, 'lower-level confirm refunds stake only')
   w.rule(Adm, id, 'dismiss')
   assert.equal(w.pts(R), 95, 'the payout is reversed and the stake is lost')
   assert.equal(w.pts(B), 85, 'B confirmed and was overturned')
@@ -167,6 +170,8 @@ test('points: three votes from outside the branch move a report up a level for f
   w.rule(B, id, 'dismiss')
   assert.equal(w.ev().reports.get(id).status, 'open')
   w.rule(A, id, 'confirm')
+  assert.equal(w.pts(R), 100, 'lower-level confirm refunds stake only')
+  w.rule(w.ids.Adm, id, 'confirm')
   assert.equal(w.pts(R), 105)
 })
 
@@ -428,8 +433,8 @@ test('rules: only the owner changes the report settings, within bounds, from tha
   w.add(O, 'rules', { ...all, stake: 10, bonus: 20, appeal: 4, appealStep: 3 })
   assert.equal(rules().stake, 10)
   assert.equal(w.pts(R), 95, 'points from before the change stay')
-  // the report from before keeps the stake it was filed with; confirming it pays that stake and the new bonus
-  w.rule(B, id1, 'confirm')
+  // the report from before keeps the stake it was filed with; staff confirming it pays that stake and the new bonus
+  w.rule(Adm, id1, 'confirm')
   assert.equal(w.pts(R), 95 + 5 + 20)
   // a new report stakes 10
   const id2 = w.report(R, w.ids.Y1)
@@ -610,4 +615,112 @@ test('invites UI: Give more invites, Reset invites and the admin setting', () =>
   assert.match(ui, /Invites created by them/)
   assert.match(room, /case 'tree-invites-give'/)
   assert.match(room, /case 'tree-invites-reset'/)
+})
+
+
+// ---- #16: stopping trust-points farming and framing on sealed reports (Option A)
+test('security #16: colluders cannot farm trust points with hidden reports; owner sees and can dismiss malformed reports', async () => {
+  const { default: crypto } = await import('hypercore-crypto')
+  const { default: b4a } = await import('b4a')
+  const hashOf = (domain, n, ipk, salt) => b4a.toString(crypto.hash(b4a.from(domain + '|' + n + '|' + ipk + '|' + salt)), 'hex')
+  const rand = (n) => b4a.toString(crypto.randomBytes(n), 'hex')
+  const w = world()
+  const { O, A, B } = w.ids
+  // A and B collude: A files a report with sl: [] (hidden from staff) and jl: [H(B)], with a dummy box
+  const n1 = rand(16), sB = rand(16)
+  const fakeRep = makeRecord(A, w.room, 'report', {
+    n: n1, c: Buffer.from('x'.repeat(48)).toString('base64'),
+    sl: [], jl: [hashOf('pearup/v4/judge', n1, B.id, sB)], vl: [[]],
+    boxes: [Buffer.from('y'.repeat(64)).toString('base64')]
+  }, w.tick())
+  const rid = recordId(fakeRep.b)
+  w.recs.push(fakeRep, makeRecord(B, w.room, 'verdict', { report: rid, vd: 'confirm', l: 0, s: sB }, w.tick()))
+  // Lower-level confirm gives net 0 (stake refunded, NO +5 bonus)
+  assert.equal(w.pts(A), 100, 'colluders cannot farm net positive points')
+  // Even with sl: [] and no readable box, the owner sees the malformed report and can dismiss it to burn A stake
+  const ownerView = treeView(w.ev(O), O.id)
+  const rView = ownerView.reports.find((r) => r.id === rid)
+  assert.ok(rView, 'owner sees the hidden report')
+  assert.equal(rView.unreadable, true)
+  assert.equal(rView.canRule, true)
+  const act = reportActions(w.ev(O), O.id, w.ev(O).reports.get(rid))
+  assert.equal(act.rule, true)
+  w.recs.push(makeRecord(O, w.room, 'verdict', { report: rid, vd: 'dismiss', l: act.l, s: act.s }, w.tick()))
+  assert.equal(w.pts(A), 95, 'owner dismissed the malformed report and burned A stake')
+  assert.equal(w.pts(B), 85, 'colluder B who confirmed the bogus report lost overturned points')
+})
+
+test('security #16: colluders cannot frame an honest member by placing them in jl[0] and overturning them', async () => {
+  const { default: crypto } = await import('hypercore-crypto')
+  const { default: b4a } = await import('b4a')
+  const hashOf = (domain, n, ipk, salt) => b4a.toString(crypto.hash(b4a.from(domain + '|' + n + '|' + ipk + '|' + salt)), 'hex')
+  const rand = (n) => b4a.toString(crypto.randomBytes(n), 'hex')
+  const w = world()
+  const { O, A, B, Y1 } = w.ids // Y1 never invited S
+  const n2 = rand(16), sV = rand(16), sB2 = rand(16)
+  const frameRep = makeRecord(A, w.room, 'report', {
+    n: n2, c: Buffer.from('x'.repeat(48)).toString('base64'),
+    sl: [], jl: [hashOf('pearup/v4/judge', n2, Y1.id, sV), hashOf('pearup/v4/judge', n2, B.id, sB2)], vl: [[], []],
+    boxes: [Buffer.from('y'.repeat(64)).toString('base64')]
+  }, w.tick())
+  const rid = recordId(frameRep.b)
+  w.recs.push(
+    frameRep,
+    makeRecord(Y1, w.room, 'verdict', { report: rid, vd: 'dismiss', l: 0, s: sV }, w.tick()),
+    makeRecord(A, w.room, 'appeal', { report: rid }, w.tick()),
+    makeRecord(B, w.room, 'verdict', { report: rid, vd: 'confirm', l: 1, s: sB2 }, w.tick())
+  )
+  assert.equal(w.pts(Y1), 100, 'honest Y1 did NOT lose -15 from colluder B lower-level confirm')
+  assert.equal(w.pts(A), 100, 'A got stakes back only, no +5 bonus')
+})
+
+test('security #16: staff UI flags bogus judges who are not in the target inviter chain', async () => {
+  const { default: crypto } = await import('hypercore-crypto')
+  const { default: b4a } = await import('b4a')
+  const { default: sodium } = await import('sodium-universal')
+  const hashOf = (domain, n, ipk, salt) => b4a.toString(crypto.hash(b4a.from(domain + '|' + n + '|' + ipk + '|' + salt)), 'hex')
+  const rand = (n) => b4a.toString(crypto.randomBytes(n), 'hex')
+  const w = world()
+  const { O, A, S, Y1 } = w.ids // Y1 is NOT in S's inviter chain (B -> A -> O)
+  const n = rand(16), sV = rand(16), sO = rand(16)
+  const k = crypto.randomBytes(32)
+  const nonce = crypto.randomBytes(sodium.crypto_secretbox_NONCEBYTES)
+  const content = b4a.from(JSON.stringify({ t: S.id, u: '', x: 'hi', w: 'spam' }))
+  const sealed = b4a.allocUnsafe(content.length + sodium.crypto_secretbox_MACBYTES)
+  sodium.crypto_secretbox_easy(sealed, content, nonce, k)
+  const pkO = b4a.allocUnsafe(sodium.crypto_box_PUBLICKEYBYTES)
+  sodium.crypto_sign_ed25519_pk_to_curve25519(pkO, b4a.from(O.id, 'hex'))
+  const innerO = b4a.from(JSON.stringify({ k: b4a.toString(k, 'hex'), r: 's', l: 0, s: sO }))
+  const boxO = b4a.allocUnsafe(innerO.length + sodium.crypto_box_SEALBYTES)
+  sodium.crypto_box_seal(boxO, innerO, pkO)
+  const rep = makeRecord(A, w.room, 'report', {
+    n, c: b4a.toString(b4a.concat([nonce, sealed]), 'base64'),
+    sl: [hashOf('pearup/v4/judge', n, O.id, sO)],
+    jl: [hashOf('pearup/v4/judge', n, Y1.id, sV)],
+    vl: [[]],
+    boxes: [b4a.toString(boxO, 'base64')]
+  }, w.tick())
+  const rid = recordId(rep.b)
+  w.recs.push(rep, makeRecord(Y1, w.room, 'verdict', { report: rid, vd: 'dismiss', l: 0, s: sV }, w.tick()))
+  const rv = treeView(w.ev(O), O.id).reports.find((r) => r.id === rid)
+  assert.deepEqual(rv.bogusJudges, [Y1.id], 'owner is warned that Y1 did not invite S')
+})
+
+test('security #16: old v4 reports in existing logs keep their v4 scoring so nobody points jump', async () => {
+  const { default: crypto } = await import('hypercore-crypto')
+  const { default: b4a } = await import('b4a')
+  const hashOf = (domain, n, ipk, salt) => b4a.toString(crypto.hash(b4a.from(domain + '|' + n + '|' + ipk + '|' + salt)), 'hex')
+  const rand = (n) => b4a.toString(crypto.randomBytes(n), 'hex')
+  const w = world()
+  const { R, B } = w.ids
+  const n = rand(16), sB = rand(16)
+  // Construct a historical v: 4 report record
+  const v4Rep = makeRecord(R, w.room, 'report', {
+    v: 4, n, c: Buffer.from('x'.repeat(48)).toString('base64'),
+    sl: [], jl: [hashOf('pearup/v4/judge', n, B.id, sB)], vl: [[]],
+    boxes: [Buffer.from('y'.repeat(64)).toString('base64')]
+  }, w.tick())
+  const rid = recordId(v4Rep.b)
+  w.recs.push(v4Rep, makeRecord(B, w.room, 'verdict', { v: 4, report: rid, vd: 'confirm', l: 0, s: sB }, w.tick()))
+  assert.equal(w.pts(R), 105, 'historical v4 report keeps its original v4 +5 bonus')
 })
