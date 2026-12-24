@@ -1617,7 +1617,7 @@ function renderQuestion (card, g) {
   const timer = document.createElement('div')
   timer.className = 'flex items-center gap-3 mb-4'
   timer.innerHTML = `
-    <div class="timer-track flex-1"><div class="timer-fill" style="width:100%"></div></div>
+    <div class="timer-track flex-1"><div class="timer-fill"></div></div>
     <span id="timer-label" class="text-sm font-mono text-slate-400 w-8 text-right"></span>`
   card.appendChild(timer)
   armCountdown(g.endsAt, 20000)
@@ -1664,7 +1664,7 @@ function renderReveal (card, g) {
   const timer = document.createElement('div')
   timer.className = 'flex items-center gap-3 mb-4'
   timer.innerHTML = `
-    <div class="timer-track flex-1"><div class="timer-fill" style="width:100%"></div></div>
+    <div class="timer-track flex-1"><div class="timer-fill"></div></div>
     <span id="timer-label" class="text-sm font-mono text-slate-400 w-8 text-right"></span>`
   card.appendChild(timer)
   armCountdown(g.endsAt, 6000)
