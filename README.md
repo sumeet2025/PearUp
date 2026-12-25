@@ -466,7 +466,7 @@ Since 0.5.0 a report goes up the invite tree one level at a time, and every memb
 |---|---|
 | Everyone starts with | 100 |
 | Filing a report (the stake) | −5 |
-| Your report is confirmed | +5 back, plus 5 |
+| Your report is confirmed | +5 back; plus 5 only if the owner or an admin confirms it, or removes the reported member for spam |
 | Your report is dismissed for good | the stake is gone |
 | Appeal to the next level | −10, then −20, −30 … (paid back when the report is confirmed) |
 | A higher level overturns your verdict | −15 |
@@ -482,7 +482,7 @@ These are the defaults. **The owner can change every number** (see *Report setti
 1. Any member can **🚩 report** a member (from the tree) or a chat message, if they can cover the 5-point stake. At most 5 of a member's reports can be waiting at once. Only the reporter sees the *Reported as spam* confirmation.
 2. The report goes first to the reported member's **inviter** (level 1). They see it in the tree and in the Reports tab with **Spam** and **Not spam**. *Spam* can also remove the member.
 3. If they say *Not spam*, the reporter can **appeal** one level up the invite chain (the inviter's inviter, and so on), until it reaches **the owner and admins**. Appeals cost 10, then 20, then 30 (the first cost plus the same step each time).
-4. When a higher level says *Spam*, the reporter gets every stake back plus 5, and **every judge below who said *Not spam* loses 15**. When the owner or an admin says *Not spam* after a lower *Spam*, the reporter gives the payout back and the judges who said *Spam* lose 15.
+4. When a higher level below the owner and admins says *Spam*, the reporter gets every stake back, but not the bonus. When the owner or an admin says *Spam*, the reporter gets every stake back plus 5, and **every judge below who said *Not spam* loses 15**. When the owner or an admin says *Not spam* after a lower *Spam*, the reporter gives the payout back and the judges who said *Spam* lose 15.
 5. The owner and admins can step in at any level, and their verdict is final. The owner can overturn an admin.
 6. **Votes.** A few members at the same depth in the tree as the current level's judge, picked at random from **outside the reported member's branch** (up to 5 per level), can vote to send the report up. Votes count by the voter's points (100 points = 1 vote, at most 1.5); 3 full votes move the report up a level for free. People from the reported branch can't vote, so a spammer can't build a branch that shields other spammers.
 7. Removing someone for spam also says *Spam* on the reports about them that the remover can decide, so the reporters get their points back.
