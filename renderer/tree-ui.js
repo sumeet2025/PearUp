@@ -453,7 +453,7 @@ function pointsRules (p) {
     `Everyone starts with ${p.start} trust points.`,
     `Reporting someone as spam stakes ${p.stake} points. If the report is confirmed you get them back. The bonus of ${p.bonus} is paid only when the owner or an admin confirms the report, or removes the reported member for spam. If it is dismissed you lose them.`,
     `A report goes first to the person who invited the reported member. If they say "not spam", the reporter can appeal one level up the invite chain, until it reaches the owner and admins. Appeals cost ${p.appeal}, then ${p.appeal + p.appealStep}, then ${p.appeal + p.appealStep * 2} …, and come back with the stake when the report is confirmed.`,
-    `When a higher level says "spam", everyone below who said "not spam" loses ${p.overturned} points.`,
+    `When the owner or an admin says "spam", everyone below who said "not spam" loses ${p.overturned} points. A "spam" from a lower level does not take those points.`,
     `Up to ${p.voters} members at the same level, from outside the reported member's branch, can vote. Votes count by the voter's points (up to ${p.voteWeightMax}× each); ${p.votesToSkip} full votes move the report up a level for free.`,
     `Inviting someone who is removed for spam costs ${p.spammerInvited} points.`,
     `Under ${p.noInvites} points: no invites. Under ${p.flag}: flagged for the owner and admins. Under ${Math.max(p.minReport, p.stake)}: no reports.`,
