@@ -205,8 +205,8 @@ function openSaved (rec, { activate = true } = {}) {
   })
 }
 
-function forgetRoom (rec) {
-  if (!confirm(`Forget "${rec.name || rec.id}"? You'll need ${rec.kind === 'tree' ? 'a new invite' : 'the invite words'} to join it again.`)) return
+async function forgetRoom (rec) {
+  if (!await appConfirm(`Forget "${rec.name || rec.id}"? You'll need ${rec.kind === 'tree' ? 'a new invite' : 'the invite words'} to join it again.`, { title: 'Forget room', ok: 'Forget', danger: true })) return
   if (S.rooms.has(rec.id)) send({ cmd: 'leave', room: rec.id })
   window.app.rooms('forget', rec.id).then(refreshSaved)
 }
@@ -929,23 +929,23 @@ function renderOwnerBox () {
   }
 }
 
-function rotateWords () {
+async function rotateWords () {
   const R = activeRoom()
   if (!R) return
   if (R.kind === 'tree') {
-    if (!confirm('Give every member who is not removed a new hidden room key?\n\nNobody has to re-share anything. Removed members, and anyone holding only the old key, can no longer reach the room.')) return
+    if (!await appConfirm('Give every member who is not removed a new hidden room key?\n\nNobody has to re-share anything. Removed members, and anyone holding only the old key, can no longer reach the room.', { title: 'Rotate room key', ok: 'Rotate key' })) return
     return send({ cmd: 'rekey' })
   }
   if (!R.iAmOwner) return
-  if (!confirm('Kick and rotate: create NEW room words?\n\nEveryone connected who is not banned is moved to the new words automatically. Anyone who is offline now, or who has only the old words, can no longer join. Do this when a banned person may come back with a new identity.')) return
+  if (!await appConfirm('Kick and rotate: create NEW room words?\n\nEveryone connected who is not banned is moved to the new words automatically. Anyone who is offline now, or who has only the old words, can no longer join. Do this when a banned person may come back with a new identity.', { title: 'Rotate room words', ok: 'Rotate words', danger: true })) return
   send({ cmd: 'rotate-words' })
 }
 
 /* ------------------------------------------------------------- invite tree */
-function upgradeRoom () {
+async function upgradeRoom () {
   const R = activeRoom()
   if (!R || !R.iAmOwner) return
-  if (!confirm('Upgrade this room to personal invites?\n\nEveryone online now moves over automatically and keeps their place, listed as invited by you. From then on every member gets their own one-time invites, and the room keeps a signed record of who invited whom.\n\nMembers who are offline now move over the next time they open the room, as long as someone who already moved is online. Everyone needs PearUp 0.4.0 or newer. The old words stop working for new people.')) return
+  if (!await appConfirm('Upgrade this room to personal invites?\n\nEveryone online now moves over automatically and keeps their place, listed as invited by you. From then on every member gets their own one-time invites, and the room keeps a signed record of who invited whom.\n\nMembers who are offline now move over the next time they open the room, as long as someone who already moved is online. Everyone needs PearUp 0.4.0 or newer. The old words stop working for new people.', { title: 'Upgrade room', ok: 'Upgrade' })) return
   send({ cmd: 'upgrade-room' })
 }
 
@@ -977,8 +977,8 @@ function savePolicy () {
   send(f)
 }
 
-function resetPolicy () {
-  if (confirm('Set all report settings back to the defaults? Points people already have stay as they are.')) send({ cmd: 'tree-rules', reset: true })
+async function resetPolicy () {
+  if (await appConfirm('Set all report settings back to the defaults? Points people already have stay as they are.', { title: 'Reset report settings', ok: 'Reset' })) send({ cmd: 'tree-rules', reset: true })
 }
 
 function renderTreeTab () {
@@ -1019,24 +1019,90 @@ function descendants (v, ipk) {
   return out
 }
 
+/* ------------------------------------------------------------ in-app modals */
+let confirmResolve = null
+function closeConfirm (result) {
+  const modal = $('confirm-modal')
+  if (modal) modal.classList.add('hidden')
+  const fn = confirmResolve
+  confirmResolve = null
+  if (fn) fn(!!result)
+}
+
+function appConfirm (message, { title = 'Confirm', ok = 'OK', cancel = 'Cancel', danger = false } = {}) {
+  if (confirmResolve) closeConfirm(false)
+  $('confirm-title').textContent = title
+  $('confirm-body').textContent = message
+  const okBtn = $('confirm-ok')
+  okBtn.textContent = ok
+  okBtn.classList.toggle('off', !!danger)
+  $('confirm-cancel').textContent = cancel
+  $('confirm-modal').classList.remove('hidden')
+  okBtn.focus()
+  return new Promise((resolve) => { confirmResolve = resolve })
+}
+
+let prunePending = null
+function closePrune () {
+  const modal = $('prune-modal')
+  if (modal) modal.classList.add('hidden')
+  prunePending = null
+}
+
+function submitPrune () {
+  if (!prunePending) return
+  const { target, branch } = prunePending
+  const keep = [...$('prune-keep-list').querySelectorAll('input[type="checkbox"]:checked')].map((el) => el.value)
+  const spam = !!$('prune-spam').checked
+  closePrune()
+  send({ cmd: 'tree-prune', target, branch, keep, spam })
+}
+
 // Remove one member, or their whole branch (optionally keeping some people).
 function pruneDialog (node, branch) {
   const R = activeRoom()
   if (!R || !R.tree) return
   const v = R.tree
   const name = node.nick || node.ipk.slice(0, 8)
-  let keep = []
-  if (branch) {
-    const ds = descendants(v, node.ipk).filter((d) => !d.banned)
-    if (ds.length) {
-      const list = ds.map((d, i) => `${i + 1}. ${d.nick || d.ipk.slice(0, 8)} (invited by ${treeNick(v, d.parent)})`).join('\n')
-      const ans = prompt(`Remove ${name} and everyone they brought in?\n\n${list}\n\nTo keep some of them, type their numbers (for example 1,3). Leave empty to remove everyone.`, '')
-      if (ans === null) return
-      keep = ans.split(/[\s,]+/).map((x) => ds[Number(x) - 1]).filter(Boolean).map((d) => d.ipk)
-    } else if (!confirm(`Remove ${name} from the room? Nobody is under them.`)) return
-  } else if (!confirm(`Remove ${name} from this room for everyone?\n\nThe people they invited stay. Everyone else moves to a new hidden room key automatically.`)) return
-  const spam = confirm(`Was ${name} removed for spam?\n\nOK = yes, count it as a confirmed spammer (this counts against whoever invited them). Cancel = no, remove without counting it as spam.`)
-  send({ cmd: 'tree-prune', target: node.ipk, branch, keep, spam })
+  const ds = branch ? descendants(v, node.ipk).filter((d) => !d.banned) : []
+  prunePending = { target: node.ipk, branch: !!branch }
+
+  $('prune-title').textContent = branch ? `Remove ${name} and branch` : `Remove ${name}`
+  if (branch && ds.length) {
+    $('prune-sub').textContent = `Remove ${name} and everyone they brought in. Unchecked people are removed; check anyone you want to keep.`
+  } else if (branch) {
+    $('prune-sub').textContent = `Remove ${name} from the room? Nobody is under them.`
+  } else {
+    $('prune-sub').textContent = `Remove ${name} from this room for everyone?\n\nThe people they invited stay. Everyone else moves to a new hidden room key automatically.`
+  }
+
+  const list = $('prune-keep-list')
+  list.innerHTML = ''
+  const box = $('prune-keep-box')
+  box.classList.toggle('hidden', ds.length === 0)
+  for (const d of ds) {
+    const row = document.createElement('label')
+    row.className = 'prune-row'
+    const cb = document.createElement('input')
+    cb.type = 'checkbox'
+    cb.value = d.ipk
+    const info = document.createElement('span')
+    const nick = document.createElement('span')
+    nick.className = 'prune-row-name block'
+    nick.textContent = d.nick || d.ipk.slice(0, 8)
+    const meta = document.createElement('span')
+    meta.className = 'prune-row-meta block'
+    meta.textContent = `invited by ${treeNick(v, d.parent)}`
+    info.appendChild(nick)
+    info.appendChild(meta)
+    row.appendChild(cb)
+    row.appendChild(info)
+    list.appendChild(row)
+  }
+
+  $('prune-spam').checked = false
+  $('prune-modal').classList.remove('hidden')
+  $('prune-cancel').focus()
 }
 
 // renderTree() and the Invite tree sub-tabs live in tree-ui.js
@@ -1115,8 +1181,8 @@ function renderPeers () {
       blk.className = 'block-btn mini-btn danger'
       blk.textContent = '⛔'
       blk.title = 'Block on this device only (' + (p.key || p.ident).slice(0, 8) + '): you stop seeing them, other members still do'
-      blk.onclick = () => {
-        if (confirm(`Block ${p.nick} on this device only?\n\nThis device disconnects them and ignores them from now on, even if they rejoin under another name. Other members are not affected.${R_isOwner() ? '\n\nTo remove them for everyone, use the 🔨 ban button.' : ''}`)) {
+      blk.onclick = async () => {
+        if (await appConfirm(`Block ${p.nick} on this device only?\n\nThis device disconnects them and ignores them from now on, even if they rejoin under another name. Other members are not affected.${R_isOwner() ? '\n\nTo remove them for everyone, use the 🔨 ban button.' : ''}`, { title: 'Block peer', ok: 'Block', danger: true })) {
           send({ cmd: 'peer-block', id: p.key || p.ident })
         }
       }
@@ -1135,8 +1201,8 @@ function renderPeers () {
         ban.className = 'block-btn mini-btn danger'
         ban.textContent = '🔨'
         ban.title = 'Ban from this room (owner): removed for everyone, refused on rejoin'
-        ban.onclick = () => {
-          if (confirm(`Ban ${p.nick} from this room?\n\nThey are removed for every member and refused when they come back with the same link, even under a new name. You can unban them later.`)) {
+        ban.onclick = async () => {
+          if (await appConfirm(`Ban ${p.nick} from this room?\n\nThey are removed for every member and refused when they come back with the same link, even under a new name. You can unban them later.`, { title: 'Ban member', ok: 'Ban', danger: true })) {
             send({ cmd: 'peer-ban', id: p.ident })
           }
         }
@@ -1185,8 +1251,8 @@ function appendChat (msg) {
     const stake = rules.stake ?? 5
     const bonus = rules.bonus ?? 5
     rb.title = `Report this message as spam (stakes ${stake} points)`
-    rb.onclick = () => {
-      if (!confirm(`Report this message from ${msg.nick} as spam?\n\nThis stakes ${stake} of your trust points. If the report is confirmed you get them back. The bonus of ${bonus} is paid only when the owner or an admin confirms the report, or removes the reported member for spam. If it is dismissed you lose them, but you can appeal.\n\nThe people who invited ${msg.nick}, the owner and admins, and a few members outside ${msg.nick}'s branch who may vote will see your report. ${msg.nick} won't.`)) return
+    rb.onclick = async () => {
+      if (!await appConfirm(`Report this message from ${msg.nick} as spam?\n\nThis stakes ${stake} of your trust points. If the report is confirmed you get them back. The bonus of ${bonus} is paid only when the owner or an admin confirms the report, or removes the reported member for spam. If it is dismissed you lose them, but you can appeal.\n\nThe people who invited ${msg.nick}, the owner and admins, and a few members outside ${msg.nick}'s branch who may vote will see your report. ${msg.nick} won't.`, { title: 'Report message', ok: 'Report', danger: true })) return
       send({ cmd: 'tree-report', target: msg.from, uid: msg.id, text: String(msg.text).slice(0, 200), reason: 'spam' })
     }
     meta.appendChild(rb)
@@ -1620,7 +1686,7 @@ function renderQuestion (card, g) {
   const timer = document.createElement('div')
   timer.className = 'flex items-center gap-3 mb-4'
   timer.innerHTML = `
-    <div class="timer-track flex-1"><div class="timer-fill" style="width:100%"></div></div>
+    <div class="timer-track flex-1"><div class="timer-fill"></div></div>
     <span id="timer-label" class="text-sm font-mono text-slate-400 w-8 text-right"></span>`
   card.appendChild(timer)
   armCountdown(g.endsAt, 20000)
@@ -1667,7 +1733,7 @@ function renderReveal (card, g) {
   const timer = document.createElement('div')
   timer.className = 'flex items-center gap-3 mb-4'
   timer.innerHTML = `
-    <div class="timer-track flex-1"><div class="timer-fill" style="width:100%"></div></div>
+    <div class="timer-track flex-1"><div class="timer-fill"></div></div>
     <span id="timer-label" class="text-sm font-mono text-slate-400 w-8 text-right"></span>`
   card.appendChild(timer)
   armCountdown(g.endsAt, 6000)
@@ -1956,7 +2022,7 @@ function renderChess () {
   const ctl = document.createElement('div')
   ctl.className = 'flex gap-2 mt-3 flex-wrap'
   const over = s.status !== 'active' || !!s.desync
-  if (s.status === 'active') ctl.appendChild(chessButton('Resign', () => { if (confirm('Resign this game?')) send({ cmd: 'chess-resign' }) }, 'ghost'))
+  if (s.status === 'active') ctl.appendChild(chessButton('Resign', async () => { if (await appConfirm('Resign this game?', { title: 'Resign', ok: 'Resign', danger: true })) send({ cmd: 'chess-resign' }) }, 'ghost'))
   const ng = chessButton(over ? 'Rematch' : 'New game', () => send({ cmd: 'chess-new' }), over ? 'primary' : 'ghost')
   ng.disabled = !!pending || (!over && s.opponentOnline)
   ng.title = ng.disabled && !pending ? 'Finish or resign the current game first' : ''
@@ -2120,8 +2186,20 @@ function init () {
   initTreeUi()
   $('invite-save-qr').onclick = saveQrPng
   $('btn-rotate').onclick = rotateWords
+  $('confirm-ok').onclick = () => closeConfirm(true)
+  $('confirm-cancel').onclick = () => closeConfirm(false)
+  $('confirm-close').onclick = () => closeConfirm(false)
+  $('confirm-modal').addEventListener('click', (e) => { if (e.target === $('confirm-modal')) closeConfirm(false) })
+
+  $('prune-ok').onclick = submitPrune
+  $('prune-cancel').onclick = closePrune
+  $('prune-close').onclick = closePrune
+  $('prune-modal').addEventListener('click', (e) => { if (e.target === $('prune-modal')) closePrune() })
+
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
+    if (confirmResolve) { closeConfirm(false); return }
+    if (prunePending) { closePrune(); return }
     closeInvite()
     closeScan()
   })

@@ -20,6 +20,7 @@
 
 const { app, BrowserWindow, ipcMain, session, Menu, shell, dialog, safeStorage } = require('electron')
 const path = require('node:path')
+const { pathToFileURL } = require('node:url')
 const fs = require('node:fs')
 const { execFileSync } = require('node:child_process')
 const PearRuntime = require('pear-runtime')
@@ -432,7 +433,7 @@ async function createWindow () {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   })
 
@@ -447,18 +448,29 @@ async function createWindow () {
     win.setTitle(unread ? `(${unread[1]}) ${windowTitle}` : windowTitle)
   })
 
-  // Grant camera/microphone to our own renderer (required for calls).
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-    const allowed = ['media', 'mediaKeySystem', 'display-capture', 'clipboard-sanitized-write']
-    callback(allowed.includes(permission))
+  const indexPath = path.join(__dirname, '..', 'renderer', 'index.html')
+  const indexUrl = pathToFileURL(indexPath).href
+  const isOwnRenderer = (wc) => {
+    if (!win || !wc || wc !== win.webContents) return false
+    const u = wc.getURL()
+    return u === indexUrl || u.startsWith(indexUrl + '#') || u.startsWith(indexUrl + '?')
+  }
+  const ALLOWED_PERMISSIONS = new Set(['media', 'clipboard-sanitized-write'])
+
+  // Grant camera/microphone and clipboard write only to our own renderer window.
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
+    callback(ALLOWED_PERMISSIONS.has(permission) && isOwnRenderer(wc))
   })
-  session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
-    return ['media', 'mediaKeySystem', 'display-capture', 'clipboard-sanitized-write'].includes(permission)
+  session.defaultSession.setPermissionCheckHandler((wc, permission) => {
+    return ALLOWED_PERMISSIONS.has(permission) && isOwnRenderer(wc)
   })
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url !== indexUrl) event.preventDefault()
+  })
 
-  await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'))
+  await win.loadFile(indexPath)
 
   // Kick this off before the worker so Open existing room does not wait on it.
   loadIdentitySeed().catch((err) => console.error('[pearup] identity preload:', err))
