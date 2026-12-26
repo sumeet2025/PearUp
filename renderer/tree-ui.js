@@ -205,8 +205,8 @@ function pointsReportRow (v, r, idx, { withTarget = true } = {}) {
     if (!r.unreadable && (r.status !== 'confirmed' || (staffView && !r.final))) {
       acts.appendChild(actBtn(r.status === 'confirmed' ? 'Confirm spam (+bonus)' : 'Spam', staffView
         ? 'The report is right. The reporter gets their points back plus a bonus; anyone who said "not spam" before loses points.'
-        : 'The report is right. The reporter gets their stake back (staff can confirm later for the bonus).', () => {
-        const remove = !!(target && target.canAct && !removed && confirm(`Also remove ${name} from the room?`))
+        : 'The report is right. The reporter gets their stake back (staff can confirm later for the bonus).', async () => {
+        const remove = !!(target && target.canAct && !removed && await appConfirm(`Also remove ${name} from the room?`, { title: 'Remove spammer', ok: 'Remove', cancel: 'Keep in room', danger: true }))
         send({ cmd: 'tree-verdict', report: r.id, vd: 'confirm', remove })
       }, true))
     }
@@ -215,7 +215,7 @@ function pointsReportRow (v, r, idx, { withTarget = true } = {}) {
     }
   }
   if (r.canVote) acts.appendChild(actBtn('Vote: send it up', 'You are outside this branch. Enough votes move the report to the next level up for free.', () => send({ cmd: 'tree-vote', report: r.id })))
-  if (r.canAppeal) acts.appendChild(actBtn(`Appeal (${r.appealCost} points)`, `Send the report to ${levelName(r, r.lvl + 1)}. If they say spam you get every stake back plus a bonus.`, () => { if (confirm(`Appeal to ${levelName(r, r.lvl + 1)}? It costs ${r.appealCost} points, which you get back if they agree it is spam.`)) send({ cmd: 'tree-appeal', report: r.id }) }))
+  if (r.canAppeal) acts.appendChild(actBtn(`Appeal (${r.appealCost} points)`, `Send the report to ${levelName(r, r.lvl + 1)}. If they say spam you get every stake back plus a bonus.`, async () => { if (await appConfirm(`Appeal to ${levelName(r, r.lvl + 1)}? It costs ${r.appealCost} points, which you get back if they agree it is spam.`, { title: 'Appeal report', ok: 'Appeal' })) send({ cmd: 'tree-appeal', report: r.id }) }))
   if (acts.childNodes.length) li.appendChild(acts)
   return li
 }
@@ -240,7 +240,7 @@ function legacyReportRow (v, r, idx, { withTarget = true } = {}) {
   if (!removed) {
     const acts = el('div', 'tv-acts')
     if (!dm && target && target.canAct) {
-      acts.appendChild(actBtn('Remove for spam', 'Remove them and count a confirmed spammer', () => { if (confirm(`Remove ${treeNick(v, r.target)} as a confirmed spammer?`)) send({ cmd: 'tree-prune', target: r.target, branch: false, spam: true, keep: [] }) }, true))
+      acts.appendChild(actBtn('Remove for spam', 'Remove them and count a confirmed spammer', async () => { if (await appConfirm(`Remove ${treeNick(v, r.target)} as a confirmed spammer?`, { title: 'Remove for spam', ok: 'Remove', danger: true })) send({ cmd: 'tree-prune', target: r.target, branch: false, spam: true, keep: [] }) }, true))
     }
     if (r.canDismiss) acts.appendChild(actBtn(dm ? 'Agree: not spam' : 'Not spam', staff ? 'Dismiss the report. It counts as a false report for the reporter.' : 'Dismiss the report. The owner and admins are told and can reopen it.', () => send({ cmd: 'tree-dismiss', report: r.id })))
     if (r.canReopen) acts.appendChild(actBtn('Reopen', 'Put the report back as open. Only the owner or an admin can dismiss it after that.', () => send({ cmd: 'tree-reopen', report: r.id })))
@@ -348,7 +348,7 @@ function renderInspector (R, v, idx, ui) {
       : actBtn('Make admin', 'Admins can remove any branch and judge reports', () => send({ cmd: 'tree-role', target: n.ipk, role: 'admin' })))
   }
   if (v.canReport && n.ipk !== v.me && !n.banned && n.role !== 'owner') {
-    safe.push(actBtn('⚑ Flag', `Report this member as spam (stakes ${rules.stake || 5} points)`, () => { if (confirm(`Report ${name} as spam?\n\nThis stakes ${rules.stake || 5} of your trust points. If the report is confirmed you get them back plus ${rules.bonus || 5}; if it is dismissed you lose them, but you can appeal.\n\nThe people who invited ${name}, the owner and admins, and a few members outside ${name}'s branch who may vote will see your report. ${name} won't.`)) send({ cmd: 'tree-report', target: n.ipk, reason: 'spam' }) }))
+    safe.push(actBtn('⚑ Flag', `Report this member as spam (stakes ${rules.stake || 5} points)`, async () => { if (await appConfirm(`Report ${name} as spam?\n\nThis stakes ${rules.stake || 5} of your trust points. If the report is confirmed you get them back plus ${rules.bonus || 5}; if it is dismissed you lose them, but you can appeal.\n\nThe people who invited ${name}, the owner and admins, and a few members outside ${name}'s branch who may vote will see your report. ${name} won't.`, { title: 'Flag member', ok: 'Report', danger: true })) send({ cmd: 'tree-report', target: n.ipk, reason: 'spam' }) }))
   }
   if (n.canGrantInvites && !n.banned) {
     // more invites for a member who used theirs up, or a fresh start
@@ -361,7 +361,7 @@ function renderInspector (R, v, idx, ui) {
     wrap.appendChild(num)
     wrap.appendChild(give)
     safe.push(wrap)
-    safe.push(actBtn('Reset invites', 'Set their count of invites made back to 0 and drop any extra invites', () => { if (confirm(`Reset the invites of ${name}? Their count of invites made goes back to 0 and any extra invites are removed.`)) send({ cmd: 'tree-invites-reset', target: n.ipk }) }))
+    safe.push(actBtn('Reset invites', 'Set their count of invites made back to 0 and drop any extra invites', async () => { if (await appConfirm(`Reset the invites of ${name}? Their count of invites made goes back to 0 and any extra invites are removed.`, { title: 'Reset invites', ok: 'Reset' })) send({ cmd: 'tree-invites-reset', target: n.ipk }) }))
   }
   if (owner) {
     for (const p of n.removedBy) if (p.target === n.ipk) safe.push(actBtn('Undo removal', 'Let them (and anyone removed with them) back in', () => send({ cmd: 'tree-unprune', prune: p.prune })))
@@ -411,7 +411,7 @@ function renderInvitesPane (R, v, ui) {
       const msgs = R.inviteMsgs || {}
       const acts = el('span', 'tv-iacts')
       if (msgs[inv.id]) acts.appendChild(actBtn('Show', 'Show the words and QR code again', () => { openInvite(msgs[inv.id]) }))
-      acts.appendChild(actBtn('Cancel', 'Cancel this invite', () => { if (confirm('Cancel this invite? The words will stop working.')) send({ cmd: 'invite-cancel', id: inv.id }) }, true))
+      acts.appendChild(actBtn('Cancel', 'Cancel this invite', async () => { if (await appConfirm('Cancel this invite? The words will stop working.', { title: 'Cancel invite', ok: 'Cancel invite', danger: true })) send({ cmd: 'invite-cancel', id: inv.id }) }, true))
       li.appendChild(acts)
     }
     ul.appendChild(li)
@@ -440,8 +440,8 @@ function groupRow (R, v, inv) {
   const msgs = R.inviteMsgs || {}
   if (inv.status === 'open' && msgs[inv.id]) acts.appendChild(actBtn('Show', 'Show the words and QR code again', () => { openInvite(msgs[inv.id]) }))
   if (inv.canRevoke && inv.status !== 'cancelled' && inv.status !== 'expired') {
-    acts.appendChild(actBtn('Revoke', 'Stop this link. People who already joined stay.', () => {
-      if (confirm('Revoke this group link? The words stop working for new people. Anyone who already joined stays in the room.')) send({ cmd: 'invite-cancel', id: inv.id })
+    acts.appendChild(actBtn('Revoke', 'Stop this link. People who already joined stay.', async () => {
+      if (await appConfirm('Revoke this group link? The words stop working for new people. Anyone who already joined stays in the room.', { title: 'Revoke group link', ok: 'Revoke', danger: true })) send({ cmd: 'invite-cancel', id: inv.id })
     }, true))
   }
   top.appendChild(acts)
