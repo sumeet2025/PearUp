@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-labelledby="t d">
+  <title id="t">Nostr verified badge</title>
+  <desc id="d">A purple five-pointed star with a white letter N, plus a small green check in a white circle at the bottom right meaning verified in person.</desc>
+  <polygon points="60.0,10.0 73.5,41.4 107.6,44.5 81.9,67.1 89.4,100.5 60.0,83.0 30.6,100.5 38.1,67.1 12.4,44.5 46.5,41.4" fill="#8b5cf6" stroke="#6d28d9" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="97" cy="97" r="15" fill="#ffffff"/><circle cx="97" cy="97" r="12" fill="#22c55e"/><path d="M90.5 97.5 L95 102 L104 92.5" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><text x="60" y="74" font-family="Helvetica, Arial, sans-serif" font-size="44" font-weight="700" fill="#ffffff" text-anchor="middle">N</text>
+</svg>
