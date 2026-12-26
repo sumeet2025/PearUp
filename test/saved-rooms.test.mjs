@@ -119,3 +119,42 @@ test('an async codec (as used with Electron safeStorage) still round-trips', asy
   const t = createSavedRooms({ file, codec })
   assert.equal((await t.load()).rooms[0].id, 'aaaaaaaa')
 })
+
+test('concurrent async saves are serialized, coalesced, and never clobber newer state', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pearup-sr-race-'))
+  const file = path.join(dir, 'rooms.json')
+  let active = 0
+  let maxConcurrent = 0
+  let encodeCalls = 0
+  // First encode takes longer than later ones (would overwrite newer state without serialization)
+  const codec = {
+    async encode (text) {
+      const n = ++encodeCalls
+      active++
+      if (active > maxConcurrent) maxConcurrent = active
+      await new Promise((r) => setTimeout(r, n === 1 ? 60 : 5))
+      active--
+      return Buffer.from(text, 'utf8')
+    },
+    async decode (buf) { return buf.toString('utf8') }
+  }
+  const s = createSavedRooms({ file, codec })
+  await s.load()
+  await Promise.all([
+    s.upsert(rec('aaaaaaaa', { name: 'First' })),
+    s.setOpen('aaaaaaaa', true),
+    s.setMeta('aaaaaaaa', { name: 'Latest', max: 25 }),
+    s.setNick('Ada'),
+    s.upsert(rec('bbbbbbbb', { name: 'Second' }))
+  ])
+  assert.equal(maxConcurrent, 1, 'codec.encode never overlaps')
+  assert.ok(encodeCalls <= 2, `coalesced back-to-back mutations (expected <= 2 writes, got ${encodeCalls})`)
+  const reloaded = createSavedRooms({ file, codec })
+  const snap = await reloaded.load()
+  assert.equal(snap.nick, 'Ada')
+  assert.equal(snap.rooms.length, 2)
+  assert.equal(snap.rooms.find((r) => r.id === 'aaaaaaaa').name, 'Latest')
+  assert.equal(snap.rooms.find((r) => r.id === 'aaaaaaaa').open, true)
+  assert.equal(snap.rooms.find((r) => r.id === 'aaaaaaaa').max, 25)
+  assert.equal(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')).length, 0, 'no leftover temp files')
+})
