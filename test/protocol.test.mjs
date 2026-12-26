@@ -75,3 +75,14 @@ test('auth proofs bind the secret, the connection and the sender', () => {
   assert.equal(verifyProof(secret, hh, pkA, undefined), false)
   assert.equal(verifyProof(secret, hh, pkA, proof.slice(0, 62) + '00'), false)
 })
+
+test('tree delta-sync envelopes (have with d:1, ids, want) validate and reject malformed ids', () => {
+  const h = 'a'.repeat(64)
+  const id = 'b'.repeat(32)
+  assert.deepEqual(validateEnvelope({ ch: 'tree', t: 'have', n: 5, h, d: 1 }), { ch: 'tree', t: 'have', n: 5, h, d: 1 })
+  assert.deepEqual(validateEnvelope({ ch: 'tree', t: 'have', n: 5, h }), { ch: 'tree', t: 'have', n: 5, h })
+  assert.deepEqual(validateEnvelope({ ch: 'tree', t: 'ids', ids: [id] }), { ch: 'tree', t: 'ids', ids: [id] })
+  assert.deepEqual(validateEnvelope({ ch: 'tree', t: 'want', ids: [id] }), { ch: 'tree', t: 'want', ids: [id] })
+  assert.equal(validateEnvelope({ ch: 'tree', t: 'ids', ids: ['not-hex'] }), null)
+  assert.equal(validateEnvelope({ ch: 'tree', t: 'want', ids: Array(501).fill(id) }), null)
+})
