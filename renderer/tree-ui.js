@@ -215,7 +215,7 @@ function pointsReportRow (v, r, idx, { withTarget = true } = {}) {
     }
   }
   if (r.canVote) acts.appendChild(actBtn('Vote: send it up', 'You are outside this branch. Enough votes move the report to the next level up for free.', () => send({ cmd: 'tree-vote', report: r.id })))
-  if (r.canAppeal) acts.appendChild(actBtn(`Appeal (${r.appealCost} points)`, `Send the report to ${levelName(r, r.lvl + 1)}. If they say spam you get every stake back plus a bonus.`, async () => { if (await appConfirm(`Appeal to ${levelName(r, r.lvl + 1)}? It costs ${r.appealCost} points, which you get back if they agree it is spam.`, { title: 'Appeal report', ok: 'Appeal' })) send({ cmd: 'tree-appeal', report: r.id }) }))
+  if (r.canAppeal) acts.appendChild(actBtn(`Appeal (${r.appealCost} points)`, `Send the report to ${levelName(r, r.lvl + 1)}. If they say spam you get every stake back. The bonus is paid only if the owner or an admin confirms the report.`, async () => { if (await appConfirm(`Appeal to ${levelName(r, r.lvl + 1)}? It costs ${r.appealCost} points, which you get back if they agree it is spam.`, { title: 'Appeal report', ok: 'Appeal' })) send({ cmd: 'tree-appeal', report: r.id }) }))
   if (acts.childNodes.length) li.appendChild(acts)
   return li
 }
@@ -348,7 +348,7 @@ function renderInspector (R, v, idx, ui) {
       : actBtn('Make admin', 'Admins can remove any branch and judge reports', () => send({ cmd: 'tree-role', target: n.ipk, role: 'admin' })))
   }
   if (v.canReport && n.ipk !== v.me && !n.banned && n.role !== 'owner') {
-    safe.push(actBtn('⚑ Flag', `Report this member as spam (stakes ${rules.stake || 5} points)`, async () => { if (await appConfirm(`Report ${name} as spam?\n\nThis stakes ${rules.stake || 5} of your trust points. If the report is confirmed you get them back plus ${rules.bonus || 5}; if it is dismissed you lose them, but you can appeal.\n\nThe people who invited ${name}, the owner and admins, and a few members outside ${name}'s branch who may vote will see your report. ${name} won't.`, { title: 'Flag member', ok: 'Report', danger: true })) send({ cmd: 'tree-report', target: n.ipk, reason: 'spam' }) }))
+    safe.push(actBtn('⚑ Flag', `Report this member as spam (stakes ${rules.stake || 5} points)`, async () => { if (await appConfirm(`Report ${name} as spam?\n\nThis stakes ${rules.stake || 5} of your trust points. If the report is confirmed you get them back. The bonus of ${rules.bonus || 5} is paid only when the owner or an admin confirms the report, or removes the reported member for spam. If it is dismissed you lose them, but you can appeal.\n\nThe people who invited ${name}, the owner and admins, and a few members outside ${name}'s branch who may vote will see your report. ${name} won't.`, { title: 'Flag member', ok: 'Report', danger: true })) send({ cmd: 'tree-report', target: n.ipk, reason: 'spam' }) }))
   }
   if (n.canGrantInvites && !n.banned) {
     // more invites for a member who used theirs up, or a fresh start
@@ -463,9 +463,9 @@ function groupRow (R, v, inv) {
 function pointsRules (p) {
   return [
     `Everyone starts with ${p.start} trust points.`,
-    `Reporting someone as spam stakes ${p.stake} points. If the report is confirmed you get them back plus ${p.bonus}; if it is dismissed you lose them.`,
+    `Reporting someone as spam stakes ${p.stake} points. If the report is confirmed you get them back. The bonus of ${p.bonus} is paid only when the owner or an admin confirms the report, or removes the reported member for spam. If it is dismissed you lose them.`,
     `A report goes first to the person who invited the reported member. If they say "not spam", the reporter can appeal one level up the invite chain, until it reaches the owner and admins. Appeals cost ${p.appeal}, then ${p.appeal + p.appealStep}, then ${p.appeal + p.appealStep * 2} …, and come back with the stake when the report is confirmed.`,
-    `When a higher level says "spam", everyone below who said "not spam" loses ${p.overturned} points.`,
+    `When the owner or an admin says "spam", everyone below who said "not spam" loses ${p.overturned} points. A "spam" from a lower level does not take those points.`,
     `Up to ${p.voters} members at the same level, from outside the reported member's branch, can vote. Votes count by the voter's points (up to ${p.voteWeightMax}× each); ${p.votesToSkip} full votes move the report up a level for free.`,
     `Inviting someone who is removed for spam costs ${p.spammerInvited} points.`,
     `Under ${p.noInvites} points: no invites. Under ${p.flag}: flagged for the owner and admins. Under ${Math.max(p.minReport, p.stake)}: no reports.`,
@@ -476,7 +476,7 @@ function pointsRules (p) {
 // The owner's report settings: label, and what it does. Everyone sees them; only the owner can edit.
 const RULE_FIELDS = [
   ['stake', 'Report stake (points)', 'Staked when someone reports a member'],
-  ['bonus', 'Confirmed bonus (points)', 'Paid on top of the stake when a report is confirmed'],
+  ['bonus', 'Confirmed bonus (points)', 'Paid on top of the stake only when the owner or an admin confirms the report, or removes the reported member for spam'],
   ['appeal', 'First appeal costs (points)', 'What the first appeal costs'],
   ['appealStep', 'Each further appeal costs more by', 'Added to the cost of every further appeal'],
   ['overturned', 'Overturned judge loses (points)', 'For each judge a higher level overturns'],

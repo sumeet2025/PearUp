@@ -4,7 +4,7 @@ A Keet-like **P2P room** app: chat, optional audio/video calls, and a **Games** 
 
 Built on **Holepunch Pear Runtime, Hyperswarm and Bare**, with an Electron desktop shell. The long-term plan is the same P2P core on Mac, Windows, Linux, and later iPad via Bare.
 
-This is the `p2p-chess` branch. Rooms and two-player chess work; see [Status](#status) for what is proven and what is still ahead.
+Rooms, two-player chess, invite trees, and trust points work today; see [Status](#status) for what is proven and what is still ahead.
 
 ```
 ┌──────────────────────────── your machine ───────────────────────────┐
@@ -194,14 +194,11 @@ The **Release** workflow builds all three platforms and attaches the files, with
 
 ## Run it
 
-The app is on the **`p2p-chess`** branch (not `main`).
-
 ### macOS or Linux (Terminal)
 
 ```bash
 git clone https://github.com/sumeet2025/PearUp.git
 cd PearUp
-git checkout p2p-chess
 npm install
 npm start
 ```
@@ -211,7 +208,6 @@ npm start
 ```powershell
 git clone https://github.com/sumeet2025/PearUp.git
 cd PearUp
-git checkout p2p-chess
 npm install
 npm start
 ```
@@ -441,7 +437,7 @@ New rooms use **personal invites** by default (*Room type → Personal invites +
 - **Any member can invite** (if they still have invite rights, see below). **Invite** at the top is the one place to make an invite. It opens a dialog: pick **Personal invite** (6 or 12 words, with a validity) or, for the owner and admins, **Group link**. A personal invite is 6 or 12 fresh BIP39 words, the same QR code, and a `pearup://join/…?t=…` link, with an expiry (1 hour, 1 day or 7 days; 30 days or 1 year for 12 words). The link also carries a signed **ticket** (the inviter's note), so the joiner can check that the room, the inviter and the expiry match before connecting. A used or expired invite is never shown again; **Make another** in the dialog makes a new one, and the Invites tab lists the open ones with *Show*. Clicking the room name opens the invite tree; it never makes an invite. In a shared-words room that has not been upgraded, **Invite** still shows the room's words, which join the same room.
 - **The inviter signs a note in the room**: a fingerprint of the words, the inviter's id, the expiry and "works once". The note is passed on to every member. The words themselves are never sent anywhere.
 - **Joining.** The joiner derives a lookup topic from the words (Argon2id, as before) and finds *any* online member who holds the note. That member acts as a gate: both sides prove the invite secret with the usual keyed MAC over the Noise handshake, the joiner signs a **join** record with its device identity *and* a key that only the words can produce, the gate checks it against the tree, stores it, passes it on, and only then hands over the room key. Then the joiner moves into the real room. The inviter doesn't need to be online, only one member who has the note.
-- **Group links (owner and admins only).** In the **Invite** dialog the owner and admins also get a **Group link** choice: pick how many people can use it (5, 10, 25, 50 or no limit) and how long it is valid (1, 7 or 30 days), then 6 or 12 words. It looks like a personal invite (words, QR code, `pearup://` link) and is labelled *Group link · up to N people · until <date>*. You can also give the link an optional **name** (up to 40 characters, like "Family"). The name is part of the signed link record, and it shows in the invite dialog, the Invites list, the log (*joined via group link 'Family'*) and the tree inspector. Links without a name look as before. If the link allows more people than the room still has room for, the dialog says that the room's member limit always wins. You can also give the link an optional **name** (up to 40 characters, like "Family"). The name is part of the signed link record, and it shows in the invite dialog, the Invites list, the log (*joined via group link 'Family'*) and the tree inspector. Links without a name look as before. If the link allows more people than the room still has room for, the dialog says that the room's member limit always wins. Many people can join with the same words, and each one goes **under the person who made the link** in the tree, so spam from a group link counts against that branch like any other invite. The log records which group link each person used. A group link is just a signed invite note with a use limit. Every device counts the uses from the signed log, so all of them agree: the first N valid joins in log order get in, and a later one is refused with the same *already used, expired, or isn't valid* message. Removing a member does not free a place. The creator, the owner and any admin can **Revoke** it from the **Invites** tab, which lists every group link with its uses (N / limit) and who joined through it; people who already joined stay. A group link record signed by anyone who is not the owner or an admin when they made it, or one that lives longer than 30 days, is ignored by every device, and a link stops working if its creator is later demoted or removed. Plain members cannot make one, and personal invites stay one use for everyone. As with personal invites, the words alone are enough; the `?t=…` part of the link is optional. One limit: if two people redeem the last place at the same moment, the log order decides who gets it, and the other is told the link is used up.
+- **Group links (owner and admins only).** In the **Invite** dialog the owner and admins also get a **Group link** choice: pick how many people can use it (5, 10, 25, 50 or no limit) and how long it is valid (1, 7 or 30 days), then 6 or 12 words. It looks like a personal invite (words, QR code, `pearup://` link) and is labelled *Group link · up to N people · until <date>*. You can also give the link an optional **name** (up to 40 characters, like "Family"). The name is part of the signed link record, and it shows in the invite dialog, the Invites list, the log (*joined via group link 'Family'*) and the tree inspector. Links without a name look as before. If the link allows more people than the room still has room for, the dialog says that the room's member limit always wins. Many people can join with the same words, and each one goes **under the person who made the link** in the tree, so spam from a group link counts against that branch like any other invite. The log records which group link each person used. A group link is just a signed invite note with a use limit. Every device counts the uses from the signed log, so all of them agree: the first N valid joins in log order get in, and a later one is refused with the same *already used, expired, or isn't valid* message. Removing a member does not free a place. The creator, the owner and any admin can **Revoke** it from the **Invites** tab, which lists every group link with its uses (N / limit) and who joined through it; people who already joined stay. A group link record signed by anyone who is not the owner or an admin when they made it, or one that lives longer than 30 days, is ignored by every device, and a link stops working if its creator is later demoted or removed. Plain members cannot make one, and personal invites stay one use for everyone. As with personal invites, the words alone are enough; the `?t=…` part of the link is optional. One limit: if two people redeem the last place at the same moment, the log order decides who gets it, and the other is told the link is used up.
 - **Single use.** The first valid join consumes the invite for every member (it is in the shared tree). A second person with the same words is refused. A cancelled or expired invite stops working too, and so do the open invites of a member who was removed. Joining with the words, or with a link whose `?t=…` part was deleted, never opens a new room: the joiner looks for a member who can let them in for up to about 15 seconds (*Looking for the room…*), and if nobody does, they stay on the join screen with *This invite was already used, has expired, or isn't valid. Ask for a new one.*
 - **Wrong-guess limits.** A connection key that sends 3 wrong proofs is refused for the session. After 10 wrong proofs in 10 minutes, the device stops answering invite lookups for 10 minutes (shown as a security notice). Each device announces at most 32 open invites.
 
@@ -470,7 +466,7 @@ Since 0.5.0 a report goes up the invite tree one level at a time, and every memb
 |---|---|
 | Everyone starts with | 100 |
 | Filing a report (the stake) | −5 |
-| Your report is confirmed | +5 back, plus 5 |
+| Your report is confirmed | +5 back; plus 5 only if the owner or an admin confirms it, or removes the reported member for spam |
 | Your report is dismissed for good | the stake is gone |
 | Appeal to the next level | −10, then −20, −30 … (paid back when the report is confirmed) |
 | A higher level overturns your verdict | −15 |
@@ -486,7 +482,7 @@ These are the defaults. **The owner can change every number** (see *Report setti
 1. Any member can **🚩 report** a member (from the tree) or a chat message, if they can cover the 5-point stake. At most 5 of a member's reports can be waiting at once. Only the reporter sees the *Reported as spam* confirmation.
 2. The report goes first to the reported member's **inviter** (level 1). They see it in the tree and in the Reports tab with **Spam** and **Not spam**. *Spam* can also remove the member.
 3. If they say *Not spam*, the reporter can **appeal** one level up the invite chain (the inviter's inviter, and so on), until it reaches **the owner and admins**. Appeals cost 10, then 20, then 30 (the first cost plus the same step each time).
-4. When a higher level says *Spam*, the reporter gets every stake back plus 5, and **every judge below who said *Not spam* loses 15**. When the owner or an admin says *Not spam* after a lower *Spam*, the reporter gives the payout back and the judges who said *Spam* lose 15.
+4. When a higher level below the owner and admins says *Spam*, the reporter gets every stake back, but not the bonus. When the owner or an admin says *Spam*, the reporter gets every stake back plus 5, and **every judge below who said *Not spam* loses 15**. When the owner or an admin says *Not spam* after a lower *Spam*, the reporter gives the payout back and the judges who said *Spam* lose 15.
 5. The owner and admins can step in at any level, and their verdict is final. The owner can overturn an admin.
 6. **Votes.** A few members at the same depth in the tree as the current level's judge, picked at random from **outside the reported member's branch** (up to 5 per level), can vote to send the report up. Votes count by the voter's points (100 points = 1 vote, at most 1.5); 3 full votes move the report up a level for free. People from the reported branch can't vote, so a spammer can't build a branch that shields other spammers.
 7. Removing someone for spam also says *Spam* on the reports about them that the remover can decide, so the reporters get their points back.

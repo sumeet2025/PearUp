@@ -1247,9 +1247,12 @@ function appendChat (msg) {
     const rb = document.createElement('button')
     rb.className = 'chat-report'
     rb.textContent = '🚩'
-    rb.title = 'Report this message as spam'
+    const rules = (R.tree && R.tree.rules) || {}
+    const stake = rules.stake ?? 5
+    const bonus = rules.bonus ?? 5
+    rb.title = `Report this message as spam (stakes ${stake} points)`
     rb.onclick = async () => {
-      if (!await appConfirm(`Report this message from ${msg.nick} as spam?\n\nThe owner, the admins and the people who invited ${msg.nick} will see your report, and only they can see it was you. Reports that the owner or an admin dismisses as not spam count against you.`, { title: 'Report message', ok: 'Report', danger: true })) return
+      if (!await appConfirm(`Report this message from ${msg.nick} as spam?\n\nThis stakes ${stake} of your trust points. If the report is confirmed you get them back. The bonus of ${bonus} is paid only when the owner or an admin confirms the report, or removes the reported member for spam. If it is dismissed you lose them, but you can appeal.\n\nThe people who invited ${msg.nick}, the owner and admins, and a few members outside ${msg.nick}'s branch who may vote will see your report. ${msg.nick} won't.`, { title: 'Report message', ok: 'Report', danger: true })) return
       send({ cmd: 'tree-report', target: msg.from, uid: msg.id, text: String(msg.text).slice(0, 200), reason: 'spam' })
     }
     meta.appendChild(rb)
