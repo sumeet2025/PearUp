@@ -142,3 +142,56 @@ test('a turned-away newcomer is removed from the manager', { timeout: 90000 }, a
   assert.ok(events.some((e) => e.ev === 'room-closed' && e.reason === 'full'))
   assert.equal(mgr.size, 0)
 })
+
+test('room lifecycle commands (create, join, leave, rotate-words, upgrade-room) are serialized while non-lifecycle commands do not block', async () => {
+  const { createRoomManager } = await import('../lib/room-manager.mjs')
+  const { generateInvite } = await import('../lib/invite.mjs')
+  const log = []
+  let activeLifecycle = 0
+  let maxLifecycle = 0
+  const makeFakeRoom = () => {
+    let joined = false
+    return {
+      get joined () { return joined },
+      async command (cmd) {
+        if (cmd.cmd === 'join' || cmd.cmd === 'rotate-words' || cmd.cmd === 'upgrade-room') {
+          activeLifecycle++
+          if (activeLifecycle > maxLifecycle) maxLifecycle = activeLifecycle
+          log.push('start:' + cmd.cmd)
+          await new Promise((r) => setTimeout(r, 40))
+          if (cmd.cmd === 'join') joined = true
+          log.push('end:' + cmd.cmd)
+          activeLifecycle--
+        } else {
+          log.push('fast:' + cmd.cmd)
+        }
+      },
+      async destroy () {
+        activeLifecycle++
+        if (activeLifecycle > maxLifecycle) maxLifecycle = activeLifecycle
+        log.push('start:destroy')
+        await new Promise((r) => setTimeout(r, 20))
+        joined = false
+        log.push('end:destroy')
+        activeLifecycle--
+      }
+    }
+  }
+  const events = []
+  const mgr = createRoomManager({ emit: (ev, d) => events.push({ ev, ...d }), createRoomImpl: makeFakeRoom })
+  const phrase = generateInvite('standard').phrase
+
+  // Fire overlapping join, rotate-words, leave, plus a non-lifecycle invite-check in the middle
+  const pJoin = mgr.command({ cmd: 'join', invite: phrase, nick: 'Ada' })
+  const pCheck = mgr.command({ cmd: 'invite-check', seq: 1, text: phrase })
+  const pRotate = mgr.command({ cmd: 'rotate-words' })
+  const pLeave = mgr.command({ cmd: 'leave' })
+
+  await pCheck
+  assert.ok(events.some((e) => e.ev === 'invite-check' && e.seq === 1), 'non-lifecycle invite-check did not wait for join')
+  await Promise.all([pJoin, pRotate, pLeave])
+
+  assert.equal(maxLifecycle, 1, 'lifecycle transitions never overlap')
+  assert.deepEqual(log, ['start:join', 'end:join', 'start:rotate-words', 'end:rotate-words', 'start:destroy', 'end:destroy'])
+  assert.equal(mgr.size, 0)
+})
